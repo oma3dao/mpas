@@ -4,8 +4,8 @@ import { existsSync, realpathSync } from "node:fs";
 import { chmod, copyFile, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { basename, dirname, join, parse, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { homedir } from "node:os";
-import { daemonStatus, defaultAdapterKeyPath, defaultConfigDir, defaultCredentialDir, startDaemon } from "../adapter/daemon.js";
+import { resolveMpasHome } from "../core/account-paths.js";
+import { daemonStatus, defaultAdapterKeyPath, defaultConfigDir, defaultCredentialDir, defaultJournalPath, defaultVerifierRelayStatePath, startDaemon } from "../adapter/daemon.js";
 import { loadDeploymentConfigs, type ManagedOAuthConfiguration } from "../adapter/config-loader.js";
 import { FileCredentialProvider } from "../adapter/credential-provider.js";
 import { startCoordinationDaemon } from "../coordination/daemon.js";
@@ -30,6 +30,7 @@ import {
 import {
   assertSignerTools,
   createSignerToolClient,
+  defaultSignerConfigPath,
   decisionResultValue,
   formatSignerResult,
   pendingResultValue,
@@ -295,13 +296,13 @@ export async function runCli(
     }
 
     if (domain === "plugin" && command === "install" && subject) {
-      const response = await installPlugin(subject, options.pluginDir ?? defaultPluginDir());
+      const response = await installPlugin(subject, options.pluginDir!);
       io.stdout.write(`${JSON.stringify(response, null, 2)}\n`);
       return { exitCode: 0 };
     }
 
     if (domain === "plugin" && command === "list") {
-      const response = await listPlugins(options.pluginDir ?? defaultPluginDir());
+      const response = await listPlugins(options.pluginDir!);
       io.stdout.write(`${JSON.stringify(response, null, 2)}\n`);
       return { exitCode: 0 };
     }
@@ -320,7 +321,7 @@ export async function runCli(
     }
 
     if (domain === "key" && command === "generate" && subject) {
-      const response = await generateKeyFile(subject, options.keyDir ?? defaultKeyDir(), options.suite);
+      const response = await generateKeyFile(subject, options.keyDir!, options.suite);
       io.stdout.write(`${JSON.stringify(response, null, 2)}\n`);
       return { exitCode: 0 };
     }
@@ -798,6 +799,7 @@ function formatValidationResult(result: ValidationResult): string {
 
 function parseArgs(args: string[]): { positionals: string[]; options: ParsedOptions } {
   const positionals: string[] = [];
+  let homeFlag: string | undefined;
   const options: ParsedOptions = {
     configDir: process.env.MPAS_CONFIG_DIR,
     credentialDir: process.env.MPAS_CREDENTIAL_DIR,
@@ -813,7 +815,10 @@ function parseArgs(args: string[]): { positionals: string[]; options: ParsedOpti
 
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
-    if (arg === "--config-dir") {
+    if (arg === "--home") {
+      homeFlag = requiredOptionValue(args, index, arg);
+      index += 1;
+    } else if (arg === "--config-dir") {
       options.configDir = args[++index];
     } else if (arg === "--credential-dir") {
       options.credentialDir = args[++index];
@@ -879,9 +884,15 @@ function parseArgs(args: string[]): { positionals: string[]; options: ParsedOpti
     }
   }
 
-  options.configDir ??= defaultConfigDir();
-  options.credentialDir ??= defaultCredentialDir();
-  options.adapterKeyPath ??= defaultAdapterKeyPath();
+  const accountHome = resolveMpasHome(homeFlag);
+  options.configDir ??= defaultConfigDir(accountHome);
+  options.credentialDir ??= defaultCredentialDir(accountHome);
+  options.adapterKeyPath ??= defaultAdapterKeyPath(undefined, undefined, accountHome);
+  options.journalPath ??= defaultJournalPath(accountHome);
+  if (options.verifierRelayUrl) options.verifierRelayStatePath ??= defaultVerifierRelayStatePath(accountHome);
+  options.pluginDir ??= process.env.MPAS_PLUGIN_DIR ?? join(accountHome, "plugins");
+  options.keyDir ??= process.env.MPAS_KEY_DIR ?? join(accountHome, "keys");
+  options.signerConfigPath ??= defaultSignerConfigPath(accountHome);
   return { positionals, options };
 }
 
@@ -899,7 +910,8 @@ function usage(): string {
   const verifierRelayFlags = "[--verifier-relay-url <url>] [--verifier-relay-state <file>] [--verifier-poll-interval-ms <milliseconds>]";
   return [
     "Usage:",
-    "  Account setup (all commands accept --home <dir>; the default is $MPAS_HOME or ~/.mpas):",
+    "  Account paths default to --home <dir>, then $MPAS_HOME, then ~/.mpas.",
+    "  Account setup:",
     "  mpas init proposer [--coordination <url>] [--action <url>] [--verifier-did <did>] [--add-role] [--suite Ed25519|P-256 | --use-key <key-file>]",
     "  mpas init maintainer [--coordination <url>] [--harness <name>|none] [--harness-home <dir>] [--skill install|print] [--add-role] [--suite Ed25519|P-256 | --use-key <key-file>]",
     "  mpas init verifier [--action <url>] [--mode direct|relay] [--add-role] [--suite Ed25519|P-256 | --use-key <key-file>]",
@@ -993,14 +1005,6 @@ function coordinationAuthOptions(options: ParsedOptions): CoordinationAuthOption
       ? { signatureLifetimeSeconds: options.coordinationAuthSignatureLifetimeSeconds }
       : {}),
   };
-}
-
-function defaultPluginDir(): string {
-  return process.env.MPAS_PLUGIN_DIR ?? join(homedir(), ".mpas", "plugins");
-}
-
-function defaultKeyDir(): string {
-  return process.env.MPAS_KEY_DIR ?? join(homedir(), ".mpas", "keys");
 }
 
 async function readStdin(): Promise<string> {

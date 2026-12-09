@@ -1,3 +1,4 @@
+import { resolveMpasHome } from "../../core/account-paths.js";
 import { createHash } from "node:crypto";
 import { chmod, mkdir, readdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
@@ -76,7 +77,7 @@ export function homePaths(home: string) {
 export type HomePaths = ReturnType<typeof homePaths>;
 
 export function resolveHome(flag: string | undefined, deps: InstallerDependencies): string {
-  return resolve(flag ?? deps.env.MPAS_HOME ?? join(deps.homedir, ".mpas"));
+  return resolveMpasHome(flag, deps.env, deps.homedir);
 }
 
 /** Directories each role needs, created with mode 0700 when missing. */

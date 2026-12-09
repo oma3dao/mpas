@@ -1,5 +1,5 @@
 import { readFile, stat } from "node:fs/promises";
-import { homedir } from "node:os";
+import { defaultCredentialDir } from "../core/account-paths.js";
 import { join } from "node:path";
 
 export interface CredentialResult {
@@ -20,7 +20,7 @@ export interface CredentialError {
 export type CredentialProviderResult = CredentialResult | CredentialError;
 
 export class FileCredentialProvider {
-  constructor(private readonly credentialDir = join(homedir(), ".mpas", "credentials")) {}
+  constructor(private readonly credentialDir = defaultCredentialDir()) {}
 
   get directory(): string {
     return this.credentialDir;
