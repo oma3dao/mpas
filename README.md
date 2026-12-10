@@ -77,7 +77,7 @@ For a higher-level overview of the problem space and approach, see
 
 ### The Governance Boundary
 
-The Application Plugin plus the deployment policy define the **governed set** of operations. An operation in that set gets schema validation and policy evaluation (thresholds, signer groups, `defaultRequirement`). An operation outside that set is routed as **pass-through**: after proposer gating and signature verification it executes with the adapter's credential on the proposer's signature alone — `defaultRequirement` does not apply to it. This reflects the plugin-anchored trust model: the plugin publisher — typically the party that knows the target API best, attested via OMATrust, decides which operations need governance. Operators ratify that decision by trusting the publisher. If you care about an operation, put it in the policy entry; power users who want unlisted operations refused entirely can set `passThrough: "deny"` in the deployment config.
+The Application Plugin plus the deployment policy define the **governed set** of operations. An operation in that set gets schema validation and policy evaluation (thresholds, signer groups, `defaultRequirement`). An operation outside that set is routed as **pass-through**: after proposer gating and signature verification it executes with the adapter's credential on the proposer's signature alone — `defaultRequirement` does not apply to it. This reflects the plugin-anchored trust model: the plugin publisher — typically the party that knows the target API best, attested via OMATrust — decides which operations need governance. Operators ratify that decision by trusting the publisher. If you care about an operation, give it a policy entry. The plugin is hash-bound to its `did:artifact` attestation, so operator edits belong in the deployment config. Power users who want unlisted operations refused entirely can set `passThrough: "deny"` in the deployment config.
 
 ## What This Repository Contains
 
@@ -96,6 +96,9 @@ This repository is the OMA3-owned home of the MPAS standard:
 
 - A vendor-supported production distribution or hosted operations bundle
 - Production bridges or plugins
+- Runtime or autonomous bridge/plugin generation — `bridge-generator/` is
+  development-time only and emits static code that is reviewed and checked in
+  before use
 - A guarantee that the reference implementation is production-hardened or
   independently audited
 
@@ -104,7 +107,7 @@ fully runnable implementation choice. Production implementations may use OPA,
 Cedar, or any other policy engine that satisfies the MPAS specification
 requirements.
 
-Production implementations are maintained independently — reference implementations live in `oma3/mpas-applications`, and third-party or vendor implementations live in their publishers' repositories. The application registry in this repo is the index that points to all of them. This split is deliberate: this repository is the normative home (specifications, SDK, conformance, registry, teaching examples); implementations people deploy in production live elsewhere.
+Production implementations are maintained independently — reference implementations live in `oma3dao/mpas-applications`, and third-party or vendor implementations live in their publishers' repositories. The application registry in this repo is the index that points to all of them. This split is deliberate: this repository is the normative home (specifications, SDK, conformance, registry, teaching examples); implementations people deploy in production live elsewhere.
 
 ## Build and Verify
 
