@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { homedir } from "node:os";
+import { resolveMpasHome } from "../core/account-paths.js";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createInterface } from "node:readline/promises";
@@ -24,8 +24,8 @@ export interface SignerToolClient {
   close(): Promise<void>;
 }
 
-export function defaultSignerConfigPath(): string {
-  return join(homedir(), ".mpas", "mcp-server-configs", "maintainer-signer-config.json");
+export function defaultSignerConfigPath(accountHome = resolveMpasHome()): string {
+  return join(accountHome, "mcp-server-configs", "maintainer-signer-config.json");
 }
 
 export function createSignerToolClient(

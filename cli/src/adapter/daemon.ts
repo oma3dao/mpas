@@ -2,7 +2,7 @@ import { guardNotificationSocket } from "./notification-socket.js";
 import { trustContextFromEnvironment } from "./trust-environment.js";
 import { readFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
-import { homedir } from "node:os";
+import { defaultCredentialDir, resolveMpasHome } from "../core/account-paths.js";
 import { join } from "node:path";
 import type { FastifyInstance } from "fastify";
 import type { JWK } from "jose";
@@ -87,22 +87,20 @@ export interface StartedDaemon {
   verifierCoordinationWorker?: VerifierRelayWorker;
 }
 
-export function defaultConfigDir(): string {
-  return process.env.MPAS_CONFIG_DIR ?? join(homedir(), ".mpas", "config");
+export function defaultConfigDir(accountHome = resolveMpasHome()): string {
+  return process.env.MPAS_CONFIG_DIR ?? join(accountHome, "config");
 }
 
-export function defaultCredentialDir(): string {
-  return process.env.MPAS_CREDENTIAL_DIR ?? join(homedir(), ".mpas", "credentials");
+export { defaultCredentialDir };
+
+export function defaultJournalPath(accountHome = resolveMpasHome()): string {
+  return process.env.MPAS_JOURNAL_PATH ?? join(accountHome, "journal", "dispatch-ledger.jsonl");
 }
 
-export function defaultJournalPath(): string {
-  return process.env.MPAS_JOURNAL_PATH ?? join(homedir(), ".mpas", "journal", "dispatch-ledger.jsonl");
-}
-
-export function defaultVerifierRelayStatePath(): string {
+export function defaultVerifierRelayStatePath(accountHome = resolveMpasHome()): string {
   const configured = process.env.MPAS_VERIFIER_RELAY_STATE ?? process.env.MPAS_VERIFIER_COORDINATION_STATE;
   if (configured) return configured;
-  const journalDir = join(homedir(), ".mpas", "journal");
+  const journalDir = join(accountHome, "journal");
   const legacyPath = join(journalDir, "verifier-coordination.json");
   return existsSync(legacyPath) ? legacyPath : join(journalDir, "verifier-relay.json");
 }

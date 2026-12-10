@@ -2,7 +2,8 @@ import { randomBytes } from "node:crypto";
 import { createServer } from "node:http";
 import { spawn } from "node:child_process";
 import { appendFile, chmod, mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
-import { homedir, userInfo } from "node:os";
+import { userInfo } from "node:os";
+import { defaultCredentialDir } from "../core/account-paths.js";
 import { join, resolve } from "node:path";
 import {
   auth,
@@ -438,7 +439,7 @@ export interface FileOAuthOperatorServiceOptions {
 }
 
 export function fileOAuthOperatorService(options: FileOAuthOperatorServiceOptions = {}): OAuthOperatorService {
-  const credentialDir = options.credentialDir ?? join(homedir(), ".mpas", "credentials");
+  const credentialDir = options.credentialDir ?? defaultCredentialDir();
   const callbackTimeoutMs = Math.min(options.callbackTimeoutMs ?? 300_000, 600_000);
   const operatorPrincipal = options.operatorPrincipal ?? localOperatorPrincipal();
   const auditPath = options.auditPath ?? join(credentialDir, "oauth-audit.jsonl");
@@ -871,7 +872,7 @@ export async function loadFileOAuthClientProvider(
   credentialHandle: string,
   applicationDid: string,
   resourceUrl: string,
-  credentialDir = join(homedir(), ".mpas", "credentials"),
+  credentialDir = defaultCredentialDir(),
 ): Promise<OAuthClientProvider | undefined> {
   const loaded = await readBoundOAuthSession(sessionName, credentialHandle, applicationDid, resourceUrl, credentialDir);
   if (!loaded) return undefined;
@@ -906,7 +907,7 @@ export async function prepareOAuthForDispatch(
   credentialHandle: string,
   applicationDid: string,
   resourceUrl: string,
-  credentialDir = join(homedir(), ".mpas", "credentials"),
+  credentialDir = defaultCredentialDir(),
   expected: OAuthPrepareOptions = {},
 ): Promise<
   | { ok: true; provider: OAuthClientProvider }
@@ -2177,7 +2178,7 @@ export interface ManagedOAuthSessionValidation {
 
 export async function validateManagedOAuthSession(
   request: OAuthOperatorRequest,
-  credentialDir = join(homedir(), ".mpas", "credentials"),
+  credentialDir = defaultCredentialDir(),
   operatorPrincipal = localOperatorPrincipal(),
 ): Promise<ManagedOAuthSessionValidation> {
   const path = credentialPath(credentialDir, request.credentialHandle);

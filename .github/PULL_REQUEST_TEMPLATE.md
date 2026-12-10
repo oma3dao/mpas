@@ -23,7 +23,7 @@
 <!-- If you are merging this without a second reviewer, fill out this section. Otherwise delete it. -->
 
 - [ ] This is a self-merge
-- **Reason for emergency self-merge:**
+- **Reason for self-merge:**
   <!-- e.g., failed build blocking work, docs correction, low-risk typo -->
 - **Post-merge reviewer:** @<!-- tag someone to review after merge -->
 
@@ -45,6 +45,7 @@
 - Policy engine or approval-threshold changes
 - Self-approval prevention logic
 - Action Package / envelope verification
+- Plugin trust, attestation, or artifact-hash verification
 - Credential Adapter dispatch behavior
 - Normative protocol or profile spec changes
 - Production secrets
