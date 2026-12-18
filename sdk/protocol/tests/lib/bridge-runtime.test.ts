@@ -258,3 +258,52 @@ describe("official MCP Tasks bridge runtime", () => {
     expect(() => bridge.handleTasksGet(foreign.actionEnvelope.actionId.value)).toThrow(TaskNotFoundError);
   });
 });
+
+describe("Proposer bridge recovery on observation", () => {
+  it("keeps the Task and registers a replacement after pending feedback", async () => {
+    const store = new MemoryWorkflowStore();
+    const bridge = makeBridge(
+      fakeAdapter(
+        response("pending"),
+        response("additionalApprovalsRequired", {
+          authorizationRequirements: {
+            version: "1",
+            type: "AuthorizationRequirements",
+            result: "additionalApprovalsRequired",
+            actionEnvelopeHash: { alg: "sha-256", value: "response-hash" },
+            verifier: { did: "did:jwk:verifier" as Did },
+            approvalRequirements: { anyOf: [{ type: "threshold", threshold: 1, eligibleSigners: [OTHER_DID] }] },
+          },
+        }),
+      ),
+      { store },
+    );
+    const first = await bridge.handleToolCall("merge_pull_request", {});
+    if (first.resultType !== "task") throw new Error("Expected a pending Task");
+    const originalId = store.getWorkflow(first.taskId)!.actionId;
+    await bridge.pollOnce();
+    const next = bridge.handleTasksGet(first.taskId);
+    expect(next).toMatchObject({ status: "working", statusMessage: "Awaiting MPAS authorization." });
+    expect(store.getWorkflow(first.taskId)!.actionId).not.toBe(originalId);
+    await bridge.shutdown();
+  });
+
+  it("reports an unavailable result after the initial response was lost and its retry refused as replay", async () => {
+    const bridge = makeBridge(
+      fakeAdapter(
+        new Error("response lost"),
+        response("rejected", {
+          error: { code: "REPLAY_DETECTED", message: "duplicate" },
+        }),
+      ),
+    );
+    const first = await bridge.handleToolCall("merge_pull_request", {});
+    if (first.resultType !== "task") throw new Error("Expected a retryable Task");
+    await bridge.pollOnce();
+    expect(bridge.handleTasksGet(first.taskId)).toMatchObject({
+      status: "completed",
+      result: { isError: true, structuredContent: { code: "RESULT_UNAVAILABLE" } },
+    });
+    await bridge.shutdown();
+  });
+});

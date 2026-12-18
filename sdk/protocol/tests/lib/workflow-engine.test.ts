@@ -1135,3 +1135,42 @@ describe("waitForResult (client track observation)", () => {
     expect(store.getWorkflow(TASK_ID)?.state).toBe("awaitingApprovals");
   });
 });
+
+describe("recovery before an initial outcome is known", () => {
+  it("registers the replacement when a pending Action needs additional approvals", async () => {
+    const adapter = fakeAdapter(response("pending"), response("additionalApprovalsRequired"));
+    const coordination = fakeCoordination();
+    const { engine, store } = makeEngine({ adapter, coordination });
+    await engine.propose(proposalInput());
+    expect(store.getWorkflow(TASK_ID)?.state).toBe("awaitingVerifierResult");
+    await engine.reconcile();
+    expect(store.getWorkflow(TASK_ID)).toMatchObject({
+      state: "awaitingApprovals",
+      actionId: REPLACEMENT_ACTION_ID,
+    });
+    expect(coordination.submitted).toHaveLength(1);
+    expect(adapter.calls).toHaveLength(2);
+  });
+
+  it.each(["REPLAY_DETECTED", "ACTION_ID_HASH_MISMATCH"])(
+    "preserves uncertainty after a lost initial response and %s",
+    async (code) => {
+      const adapter = fakeAdapter(
+        new Error("response lost"),
+        response("rejected", { error: { code, message: "replay" } }),
+      );
+      const { engine, store } = makeEngine({ adapter });
+      await engine.propose(proposalInput());
+      expect(store.getWorkflow(TASK_ID)?.state).toBe("created");
+      await engine.reconcile();
+      await engine.reconcile();
+      expect(adapter.calls).toHaveLength(2);
+      expect(adapter.calls[1]).toEqual(adapter.calls[0]);
+      expect(store.getWorkflow(TASK_ID)?.resolution).toMatchObject({
+        kind: "unresolvable",
+        errorCode: "RESULT_UNAVAILABLE",
+        errorMessage: expect.stringMatching(/uncertain/i),
+      });
+    },
+  );
+});

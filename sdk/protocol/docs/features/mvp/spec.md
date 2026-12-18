@@ -129,7 +129,7 @@ The published npm package (`sdk/protocol/`). Provides:
 - **`evaluatePolicy`** — Evaluate a PolicyConfig against an ActionPackage and its verified approvals.
 
 **Plugin Profile:**
-- **`loadPlugin`** — Load and schema-validate an MPAS Application Plugin JSON file.
+- **`loadPlugin`** — Load and schema-validate an MPAS Application Plugin JSON file. Both plugin versions require an `operations` object. It may be empty even when the tool surface lists tools.
 - **`validatePayloadAgainstPlugin`** — Validate an ExecutionPayload against a plugin's operation schemas.
 
 **Receipt & Auth Requirements:**

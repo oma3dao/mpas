@@ -379,6 +379,8 @@ A plugin MUST NOT cause a Credential Adapter to accept an arbitrary execution pr
 
 ## 8. Operations
 
+In both plugin versions, `operations` MUST be present and MAY be an empty object (`{}`). An MCP plugin can list tools in `toolSurface.toolNames` without describing any of them in `operations` (§8.2). An empty object grants no permission to execute tools (§13.2).
+
 The `operations` object describes the operations the publisher documents for this plugin. Each property key is the operation name; the value is an operation descriptor object. A described operation is governed by default unless it sets `governedByDefault: false` (§8.2).
 
 For the `mcp.toolsCall` execution profile, the operation key MUST equal the native MCP tool name exactly as exposed by the target MCP server (e.g., `merge_pull_request`, not `github.merge_pull_request`). Disambiguation across applications is provided by `actionEnvelope.target.applicationDid`; the operation key MUST NOT carry a namespace prefix for that purpose. For other execution profiles, the operation key MUST be the native identifier as defined by that profile.
@@ -1038,7 +1040,6 @@ This appendix provides an initial JSON Schema for structural validation. The sch
     },
     "operations": {
       "type": "object",
-      "minProperties": 1,
       "additionalProperties": {
         "$ref": "#/$defs/operation"
       }

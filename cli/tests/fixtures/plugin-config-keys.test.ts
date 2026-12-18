@@ -107,7 +107,6 @@ const applicationPluginSchema = {
     },
     operations: {
       type: "object",
-      minProperties: 1,
       additionalProperties: {
         type: "object",
         required: ["executionPayloadSchema"],

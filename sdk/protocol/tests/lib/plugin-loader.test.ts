@@ -3,7 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { loadPlugin, PLUGIN_RESOURCE_LIMITS } from "../../src/lib/plugin-loader.js";
+import { loadPlugin, PLUGIN_RESOURCE_LIMITS, validatePayloadAgainstPlugin } from "../../src/lib/plugin-loader.js";
+import { computeToolSurfaceHash } from "../../src/lib/upstream-binding.js";
 
 const pluginsDir = fileURLToPath(new URL("../fixtures/plugins/", import.meta.url));
 
@@ -78,7 +79,39 @@ describe("loadPlugin", () => {
     }
   });
 
-  it("rejects plugin JSON that fails the Application Plugin Profile schema", async () => {
+  describe.each(["1", "2"])("plugin version %s", (version) => {
+    it.each([
+      { surface: "empty", tools: [] },
+      { surface: "populated", tools: [{ name: "get_weather", inputSchema: { type: "object" } }] },
+    ])("accepts empty operations when the tool surface is $surface", async ({ tools }) => {
+      const plugin = {
+        ...basePlugin(),
+        version,
+        executionProfile: { id: "did:web:profiles.oma3.org:mcp", format: "mcp.toolsCall", protocolVersion: "2024-11-05" },
+        toolSurface: { hash: computeToolSurfaceHash(tools), toolNames: tools.map((tool) => tool.name) },
+        operations: {},
+      };
+      const result = await loadPlugin(await writePlugin(JSON.stringify(plugin)));
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      expect(result.plugin).toEqual(plugin);
+      expect(validatePayloadAgainstPlugin({ name: "get_weather", arguments: {} }, result.plugin)).toMatchObject({
+        ok: false,
+        error: { code: "UNKNOWN_OPERATION" },
+      });
+    });
+
+    it.each([
+      { label: "null", operations: null },
+      { label: "an array", operations: [] },
+      { label: "a descriptor without a schema", operations: { get_weather: {} } },
+    ])("rejects invalid operations ($label)", async ({ operations }) => {
+      const path = await writePlugin(JSON.stringify({ ...basePlugin(), version, operations }));
+      expect(await loadPlugin(path)).toMatchObject({ ok: false, error: { code: "PLUGIN_SCHEMA_INVALID" } });
+    });
+  });
+
+  it("rejects a plugin missing the operations field", async () => {
     const result = await loadPlugin(join(pluginsDir, "malformed-missing-operations.json"));
 
     expect(result).toMatchObject({
