@@ -1,8 +1,11 @@
-import { mkdtemp, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { loadPlugin, presentOperation, type PluginOperationDescriptor } from "../../src/index.js";
+import {
+  loadPlugin, presentOperation, validateOperationDisplay, validatePayloadAgainstPlugin,
+  type PluginOperationDescriptor,
+} from "../../src/index.js";
 
 const schema = {
   type: "object",
@@ -34,6 +37,125 @@ const payload = {
   name: "merge_pull_request",
   arguments: { owner: "acme", repo: "demo", pullNumber: 12, baseRef: "main", flag: false, mergeMethod: "squash", extra: true, when: "2026-11-03T02:00:00Z" },
 };
+
+describe("presentation path analysis", () => {
+  function descriptor(executionPayloadSchema: Record<string, unknown>, ...paths: string[]): PluginOperationDescriptor {
+    return { executionPayloadSchema, display: { title: "Review", fields: paths.map(path => ({ path })) } };
+  }
+
+  async function load(descriptor: PluginOperationDescriptor) {
+    const directory = await mkdtemp(join(tmpdir(), "mpas-presentation-"));
+    try {
+      const path = join(directory, "plugin.json");
+      await writeFile(path, JSON.stringify(pluginDocument("2", descriptor)));
+      return await loadPlugin(path);
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  }
+
+  function impossible(descriptor: PluginOperationDescriptor) {
+    return validateOperationDisplay("merge_pull_request", descriptor)
+      .filter(diagnostic => diagnostic.code === "impossible-path").map(diagnostic => diagnostic.pointer);
+  }
+
+  const ref = (name: string | number) => ({ $ref: `#/$defs/${name}` });
+
+  it("visits a doubled 24-level reference DAG linearly and still detects impossible paths", async () => {
+    const defs: Record<string, unknown> = {
+      24: { type: "object", properties: { value: { type: "string" } }, additionalProperties: false },
+    };
+    for (let i = 0; i < 24; i++) defs[i] = { allOf: [ref(i + 1), ref(i + 1)] };
+    let reads = 0;
+    const schema = {
+      ...ref(0),
+      get $defs() {
+        // Stop a regression before it can expand millions of branches.
+        if (++reads > 120) throw new Error("Repeated expansion of shared $ref targets");
+        return defs;
+      },
+    };
+    expect(impossible(descriptor(schema, "/value", "/typo"))).toEqual(["/typo"]);
+    expect(reads).toBeGreaterThan(0);
+    expect((await load(descriptor(schema, "/value"))).ok).toBe(true);
+  });
+
+  it("distinguishes the same target at different positions within one pointer", () => {
+    const schema = {
+      $defs: { scalar: { type: "string" } },
+      anyOf: [ref("scalar"), { type: "object", properties: { name: ref("scalar") } }],
+    };
+    expect(impossible(descriptor(schema, "/name", "/name/extra"))).toEqual(["/name/extra"]);
+  });
+
+  it("does not reuse a cycle-dependent result in an independent branch", () => {
+    const schema = {
+      $defs: { a: { allOf: [ref("b"), { type: "string" }] }, b: ref("a") },
+      anyOf: [ref("a"), ref("b")],
+    };
+    // Inside a, b encounters a cycle. Starting at b, a's type rules the path out.
+    expect(impossible(descriptor(schema, "/child"))).toEqual(["/child"]);
+    expect(impossible(descriptor({ $ref: "#" }, "/child"))).toEqual([]);
+    const recursive = { type: "object", properties: { next: { $ref: "#" }, value: true }, additionalProperties: false };
+    expect(impossible(descriptor(recursive, "/next/next/value", "/next/next/typo"))).toEqual(["/next/next/typo"]);
+  });
+
+  it("stops at the work budget without rejecting the plugin or skipping the next pointer", async () => {
+    let reads = 0;
+    const defs: Record<string, unknown> = {
+      get leaf() { reads++; return true; },
+      wide: { allOf: Array.from({ length: 256 }, () => ref("leaf")) },
+      32: { type: "string" },
+    };
+    for (let i = 0; i < 32; i++) {
+      defs[i] = { allOf: [ref("wide"), { type: "object", properties: { next: ref(i + 1) } }] };
+    }
+    const schema = { $defs: defs, type: "object", properties: { deep: ref(0) }, additionalProperties: false };
+    const path = "/deep" + "/next".repeat(32) + "/extra";
+    // Without a budget this traverses 8,192 leaf references and reaches the scalar.
+    expect(impossible(descriptor(schema, path, "/typo"))).toEqual(["/typo"]);
+    expect(reads).toBeGreaterThan(0);
+    expect(reads).toBeLessThanOrEqual(4096);
+    expect((await load(descriptor(schema, path))).ok).toBe(true);
+  });
+
+  it("bounds deep acyclic proofs even when the document itself is shallow", async () => {
+    const defs: Record<string, unknown> = {
+      1000: { type: "object", properties: { name: { description: "Operation" } }, additionalProperties: false },
+    };
+    for (let i = 0; i < 1000; i++) defs[i] = ref(i + 1);
+    const loaded = await load(descriptor({ $defs: defs, ...ref(0) }, "/name", "/extra"));
+    expect(loaded.ok).toBe(true);
+    if (loaded.ok) {
+      // Linear annotation lookup can still find the field description.
+      expect(loaded.displayDiagnostics.map(d => d.pointer)).not.toContain("/name");
+    }
+  });
+
+  it("keeps pattern matches inconclusive and leaves payload validation to the schema", async () => {
+    const schema = {
+      type: "object",
+      patternProperties: { "^foo$": {
+        type: "object", properties: { bar: { type: "string" } }, required: ["bar"],
+      } },
+      additionalProperties: { type: "string" },
+    };
+    const op = descriptor(schema, "/foo/bar");
+    op.display!.links = [{ title: "View", urlTemplate: "https://example.com/{bar}", variables: { bar: "/foo/bar" } }];
+    const loaded = await load(op);
+    expect(loaded.ok).toBe(true);
+    if (!loaded.ok) return;
+    const valid = { name: "merge_pull_request", foo: { bar: "hello" } };
+    expect(validatePayloadAgainstPlugin(valid, loaded.plugin).ok).toBe(true);
+    for (const payload of [{ ...valid, foo: { bar: 1 } }, { ...valid, other: { bar: "hello" } }]) {
+      expect(validatePayloadAgainstPlugin(payload, loaded.plugin)).toMatchObject({
+        ok: false, error: { code: "PAYLOAD_SCHEMA_INVALID" },
+      });
+    }
+    expect(impossible(descriptor({ ...schema, patternProperties: {} }, "/foo/bar"))).toEqual(["/foo/bar"]);
+    expect(impossible(descriptor({ ...schema, properties: { foo: false } }, "/foo/bar"))).toEqual(["/foo/bar"]);
+  });
+});
 
 describe("plugin display", () => {
   it("distinguishes invalid descriptors from resource overruns with exact limits", async () => {

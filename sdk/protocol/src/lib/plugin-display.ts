@@ -380,33 +380,73 @@ function compareCodePoints(left: string, right: string): number {
 
 type Proof = "possible" | "impossible" | "indeterminate";
 
-function provePointer(schema: unknown, tokens: string[]): Proof {
-  return proveNode(schema, tokens, schema, new Set());
+// These bounds limit one advisory path proof, never the schema or payload validator.
+const MAX_PROOF_STEPS = 4096;
+const MAX_PROOF_DEPTH = 256;
+const proofLimit = Symbol("presentation proof limit");
+type Prove = (node: unknown, position: number) => Proof;
+
+function provePointer(root: unknown, tokens: string[]): Proof {
+  // Position identifies the remaining suffix only within this one pointer.
+  const byPosition: Map<object, Proof | "active">[] = [];
+  let steps = 0, depth = 0, cycles = 0;
+
+  const prove: Prove = (node, position) => {
+    if (++steps > MAX_PROOF_STEPS || depth >= MAX_PROOF_DEPTH) throw proofLimit;
+    if (node === false) return "impossible";
+    if (node === true || node === undefined) return position === tokens.length ? "possible" : "indeterminate";
+    if (!isRecord(node)) return "indeterminate";
+
+    const memo = byPosition[position] ??= new Map();
+    const previous = memo.get(node);
+    if (previous === "active") {
+      cycles++;
+      return "indeterminate";
+    }
+    if (previous !== undefined) return previous;
+
+    memo.set(node, "active");
+    const before = cycles;
+    depth++;
+    const proof = proveNode(node, root, tokens[position], position, prove);
+    depth--;
+    // A back edge depends on which ancestors were active. Only completed
+    // subtrees that encountered no such edge are safe to share across branches.
+    if (cycles === before) memo.set(node, proof);
+    else memo.delete(node);
+    return proof;
+  };
+
+  try {
+    return prove(root, 0);
+  } catch (error) {
+    // Abandon the entire proof, including any partially evaluated combinators.
+    if (error === proofLimit) return "indeterminate";
+    throw error;
+  }
 }
 
-function proveNode(schema: unknown, tokens: string[], root: unknown, seen: Set<string>): Proof {
-  if (schema === false) return "impossible";
-  if (schema === true || schema === undefined) return tokens.length === 0 ? "possible" : "indeterminate";
-  if (!isRecord(schema)) return "indeterminate";
+function proveNode(schema: Record<string, unknown>, root: unknown, token: string | undefined, position: number, prove: Prove): Proof {
+  let referenced: Proof | undefined;
   if (typeof schema.$ref === "string") {
-    if (seen.has(schema.$ref)) return "indeterminate";
     const target = resolveLocalRef(root, schema.$ref);
     if (target === undefined) return "indeterminate";
-    const referenced = proveNode(target, tokens, root, new Set(seen).add(schema.$ref));
-    const own = proveNode({ ...schema, $ref: undefined }, tokens, root, seen);
-    return referenced === 'impossible' || own === 'impossible' ? 'impossible' : referenced;
+    referenced = prove(target, position);
   }
   // Sibling constraints apply alongside combinators and references.
-  const branches = combineBranches(schema, tokens, root, seen);
-  if (branches) return branches;
-  if (tokens.length === 0) return "possible";
-  const [token, ...rest] = tokens;
+  const own = proveShape(schema, token, position + 1, prove);
+  const combined = combineBranches(schema, own, position, prove);
+  return combined === "impossible" ? "impossible" : referenced ?? combined;
+}
+
+function proveShape(schema: Record<string, unknown>, token: string | undefined, next: number, prove: Prove): Proof {
+  if (token === undefined) return "possible";
   const types = schemaTypes(schema);
   const results: Proof[] = [];
   if (types.has("object") || (!types.size && (schema.properties || schema.additionalProperties === false))) {
-    results.push(proveObject(schema, token!, rest, root, seen));
+    results.push(proveObject(schema, token, next, prove));
   }
-  if (types.has("array")) results.push(proveArray(schema, token!, rest, root, seen));
+  if (types.has("array")) results.push(proveArray(schema, token, next, prove));
   if (types.has("string") || types.has("number") || types.has("integer") || types.has("boolean") || types.has("null")) {
     results.push("impossible");
   }
@@ -416,43 +456,37 @@ function proveNode(schema: unknown, tokens: string[], root: unknown, seen: Set<s
   return "indeterminate";
 }
 
-function combineBranches(schema: Record<string, unknown>, tokens: string[], root: unknown, seen: Set<string>): Proof | undefined {
+function combineBranches(schema: Record<string, unknown>, own: Proof, position: number, prove: Prove): Proof {
   const allOf = arrayOf(schema.allOf), anyOf = arrayOf(schema.anyOf), oneOf = arrayOf(schema.oneOf);
-  if (!allOf.length && !anyOf.length && !oneOf.length) return undefined;
-  const own = proveNode({ ...schema, allOf: undefined, anyOf: undefined, oneOf: undefined }, tokens, root, seen);
-  const conjunction = [own, ...allOf.map(branch => proveNode(branch, tokens, root, seen))];
+  if (!allOf.length && !anyOf.length && !oneOf.length) return own;
+  const conjunction = [own, ...allOf.map(branch => prove(branch, position))];
   for (const alternatives of [anyOf, oneOf]) {
     if (!alternatives.length) continue;
-    const proofs = alternatives.map(branch => proveNode(branch, tokens, root, seen));
+    const proofs = alternatives.map(branch => prove(branch, position));
     conjunction.push(proofs.every(p => p === 'impossible') ? 'impossible' : proofs.includes('possible') ? 'possible' : 'indeterminate');
   }
   return conjunction.includes('impossible') ? 'impossible' : conjunction.every(p => p === 'possible') ? 'possible' : 'indeterminate';
 }
 
-function proveObject(schema: Record<string, unknown>, token: string, rest: string[], root: unknown, seen: Set<string>): Proof {
+function proveObject(schema: Record<string, unknown>, token: string, next: number, prove: Prove): Proof {
   const properties = isRecord(schema.properties) ? schema.properties : undefined;
   if (properties && Object.prototype.hasOwnProperty.call(properties, token)) {
-    return proveNode(properties[token], rest, root, seen);
+    return prove(properties[token], next);
   }
-  if (schema.additionalProperties === false && !patternAllows(schema, token)) return "impossible";
-  if (isRecord(schema.additionalProperties)) return proveNode(schema.additionalProperties, rest, root, seen);
+  // additionalProperties only applies if no pattern matches. Presentation
+  // analysis never executes schema regexes, so it cannot establish that here.
+  if (isRecord(schema.patternProperties) && Object.keys(schema.patternProperties).length) return "indeterminate";
+  if (schema.additionalProperties === false) return "impossible";
+  if (isRecord(schema.additionalProperties)) return prove(schema.additionalProperties, next);
   return "indeterminate";
 }
 
-function proveArray(schema: Record<string, unknown>, token: string, rest: string[], root: unknown, seen: Set<string>): Proof {
+function proveArray(schema: Record<string, unknown>, token: string, next: number, prove: Prove): Proof {
   if (!ARRAY_INDEX.test(token)) return "impossible";
   const index = Number(token);
   if (typeof schema.maxItems === "number" && index >= schema.maxItems) return "impossible";
-  if (Array.isArray(schema.prefixItems) && index < schema.prefixItems.length) return proveNode(schema.prefixItems[index], rest, root, seen);
-  if (schema.items === false) return "impossible";
-  if (schema.items !== undefined) return proveNode(schema.items, rest, root, seen);
-  return rest.length === 0 ? "possible" : "indeterminate";
-}
-
-function patternAllows(schema: Record<string, unknown>, _token: string): boolean {
-  // Arbitrary schema regexes are not executed by presentation analysis. Their
-  // presence makes exclusion indeterminate; payload validation remains separate.
-  return isRecord(schema.patternProperties) && Object.keys(schema.patternProperties).length > 0;
+  if (Array.isArray(schema.prefixItems) && index < schema.prefixItems.length) return prove(schema.prefixItems[index], next);
+  return prove(schema.items, next);
 }
 
 function schemaTypes(schema: Record<string, unknown>): Set<string> {
@@ -462,24 +496,30 @@ function schemaTypes(schema: Record<string, unknown>): Set<string> {
 }
 
 function schemaAnnotation(schema: unknown, tokens: string[], keyword: "title" | "description"): string | undefined {
-  const node = uniqueSchema(schema, tokens, schema, new Set());
+  const node = uniqueSchema(schema, tokens);
   const text = isRecord(node) ? node[keyword] : undefined;
   return typeof text === "string" && text.length > 0 ? text : undefined;
 }
 
-function uniqueSchema(schema: unknown, tokens: string[], root: unknown, seen: Set<string>): unknown {
-  if (!isRecord(schema)) return undefined;
-  if (typeof schema.$ref === "string") {
-    if (seen.has(schema.$ref)) return undefined;
-    const target = resolveLocalRef(root, schema.$ref);
-    return target === undefined ? undefined : uniqueSchema(target, tokens, root, new Set(seen).add(schema.$ref));
+function uniqueSchema(root: unknown, tokens: string[]): unknown {
+  // Annotation lookup follows one path. Long reference chains need neither
+  // recursion nor a copy of the path at each step.
+  const seen = new Set<string>();
+  let node = root;
+  let position = 0;
+  while (isRecord(node)) {
+    if (typeof node.$ref === "string") {
+      if (seen.has(node.$ref)) return undefined;
+      seen.add(node.$ref);
+      node = resolveLocalRef(root, node.$ref);
+      continue;
+    }
+    if (arrayOf(node.anyOf).length || arrayOf(node.oneOf).length) return undefined;
+    if (position === tokens.length) return node;
+    if (!isRecord(node.properties)) return undefined;
+    node = node.properties[tokens[position++]!];
   }
-  if (arrayOf(schema.anyOf).length || arrayOf(schema.oneOf).length) return undefined;
-  if (tokens.length === 0) return schema;
-  const properties = isRecord(schema.properties) ? schema.properties : undefined;
-  const next = properties?.[tokens[0]!];
-  if (next === undefined) return undefined;
-  return uniqueSchema(next, tokens.slice(1), root, seen);
+  return undefined;
 }
 
 function resolveLocalRef(root: unknown, ref: string): unknown {
@@ -528,7 +568,7 @@ function diagnoseEnumCoverage(
   schema: unknown,
   tokens: string[],
 ): void {
-  const node = uniqueSchema(schema, tokens, schema, new Set());
+  const node = uniqueSchema(schema, tokens);
   if (!isRecord(node) || !Array.isArray(node.enum)) return;
   const declared = new Set(node.enum.filter(isJsonScalar).map(scalarKey));
   const mapped = new Set((field.params?.values ?? []).map((entry) => scalarKey(entry.value)));
