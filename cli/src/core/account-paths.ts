@@ -6,7 +6,11 @@ export function resolveMpasHome(
   env: NodeJS.ProcessEnv = process.env,
   userHome = homedir(),
 ): string {
-  return resolve(flag ?? env.MPAS_HOME ?? join(userHome, ".mpas"));
+  const selected = flag ?? env.MPAS_HOME;
+  if (selected !== undefined && selected.trim() === "") {
+    throw new Error(`${flag !== undefined ? "--home" : "MPAS_HOME"} must not be empty.`);
+  }
+  return resolve(selected ?? join(userHome, ".mpas"));
 }
 
 export function defaultCredentialDir(accountHome = resolveMpasHome()): string {

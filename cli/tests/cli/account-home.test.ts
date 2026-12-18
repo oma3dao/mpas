@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
@@ -9,7 +9,7 @@ import { FileCredentialProvider } from "../../src/adapter/credential-provider.js
 import { defaultConfigDir, defaultJournalPath } from "../../src/adapter/daemon.js";
 import { defaultSignerConfigPath } from "../../src/cli/signer-tools.js";
 
-afterEach(() => vi.unstubAllEnvs());
+afterEach(() => { vi.unstubAllEnvs(); vi.restoreAllMocks(); });
 
 it("falls back to .mpas under the OS home when no account is selected", () => {
   expect(resolveMpasHome(undefined, {}, tmpdir())).toBe(resolve(tmpdir(), ".mpas"));
@@ -50,6 +50,32 @@ it("uses the same account for credential writes and reads, preserving directory 
     await write("env-override", envDir, ["--home", flagHome]);
     await write("flag-override", flagDir, ["--home", flagHome, "--credential-dir", flagDir]);
   } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+
+it.each(["", "   "])("rejects an explicitly empty home %j and preserves selection precedence", (empty) => {
+  expect(() => resolveMpasHome(empty, { MPAS_HOME: "/valid" })).toThrow("--home must not be empty");
+  expect(() => resolveMpasHome(undefined, { MPAS_HOME: empty })).toThrow("MPAS_HOME must not be empty");
+  expect(resolveMpasHome("/valid", { MPAS_HOME: empty })).toBe(resolve("/valid"));
+});
+
+it.each(["environment", "flag", "duplicate", "duplicate-same"])("rejects %s home errors before credential writes", async (selection) => {
+  const root = await mkdtemp(join(tmpdir(), "mpas-invalid-home-"));
+  try {
+    vi.spyOn(process, "cwd").mockReturnValue(root);
+    vi.stubEnv("MPAS_CREDENTIAL_DIR", undefined);
+    vi.stubEnv("MPAS_HOME", selection === "environment" ? "" : join(root, "env"));
+    const flags = selection === "environment" ? [] : selection === "flag" ? ["--home", ""]
+      : ["--home", join(root, "first"), "--home", join(root, selection === "duplicate-same" ? "first" : "second")];
+    const stderr = vi.fn(() => true);
+    expect(await runCli(["credential", "set", "secret", "--value", "fixture", ...flags],
+      { stdout: { write: vi.fn(() => true) }, stderr: { write: stderr } })).toEqual({ exitCode: 2 });
+    expect(stderr).toHaveBeenCalledWith(expect.stringContaining(selection.startsWith("duplicate") ? "only once" : selection === "environment" ? "must not be empty" : "requires a value"));
+    expect(await readdir(root)).toEqual([]);
+  } finally {
+    vi.restoreAllMocks();
     await rm(root, { recursive: true, force: true });
   }
 });

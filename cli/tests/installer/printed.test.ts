@@ -40,6 +40,7 @@ describe("printed commands", () => {
     // A Proposer runs this in its own home, so it must not name the Verifier's.
     expect(linesWith(rotated.stdout, "mpas config --verifier-did")[0]).not.toContain("--home");
     expect(linesWith(rotated.stdout, "mpas key rotate")[0]).toContain(`--home ${verifierHome}`);
+    expect(rotated.stdout).toContain(`mpas key generate --home ${verifierHome}`);
   });
 
   it("names the home whenever $MPAS_HOME is set, so a printed command never falls through to another account", async () => {
