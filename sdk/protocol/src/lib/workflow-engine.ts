@@ -24,6 +24,7 @@ import {
   TERMINAL_WORKFLOW_STATES,
   type CreateWorkflowInput,
   type WorkflowRecord,
+  type ReplaceWorkflowActionInput,
   type WorkflowStore,
 } from "./workflow-store.js";
 
@@ -563,7 +564,7 @@ export class BridgeWorkflowEngine {
 
   private async replaceAndSubmitToCoordination(
     record: WorkflowRecord,
-    fromState: "created" | "submittingToVerifier",
+    fromState: ReplaceWorkflowActionInput["fromState"],
     response: ActionResponse,
     onDeferred?: () => void,
   ): Promise<ProposeResult> {
@@ -913,22 +914,13 @@ export class BridgeWorkflowEngine {
       return;
     }
 
-    if (response.result === "rejected" && REPLAY_CODES.has(response.error?.code ?? "")) {
-      this.resolveUnresolvable(
-        current.taskId,
-        "RESULT_UNAVAILABLE",
-        "The Action was already dispatched and its result is not retrievable from the Verifier.",
-      );
-      return;
-    }
-
     if (response.result === "additionalApprovalsRequired") {
       this.store.saveLastActionResponse(current.taskId, response);
-      await this.replaceAndSubmitToCoordination(
-        this.mustGet(current.taskId),
-        "submittingToVerifier",
-        response,
-      );
+      // A pending recheck retains awaitingVerifierResult until the store
+      // atomically replaces the Action. Use the actual persisted state.
+      const prior = this.mustGet(current.taskId);
+      if (prior.state !== "submittingToVerifier" && prior.state !== "awaitingVerifierResult") return;
+      await this.replaceAndSubmitToCoordination(prior, prior.state, response);
       return;
     }
 
@@ -978,6 +970,16 @@ export class BridgeWorkflowEngine {
   }
 
   private settle(taskId: string, response: ActionResponse): ProposeResult {
+    // Either submission phase may be retried after a lost response.
+    // A replay rejection cannot establish the original execution outcome.
+    if (response.result === "rejected" && REPLAY_CODES.has(response.error?.code ?? "")) {
+      this.resolveUnresolvable(
+        taskId,
+        "RESULT_UNAVAILABLE",
+        "The Verifier cannot return the earlier outcome. Execution is uncertain.",
+      );
+      return this.resultFromRecord(this.mustGet(taskId));
+    }
     this.store.resolveWorkflow(taskId, {
       kind: "resolved",
       actionResponse: response,

@@ -49,7 +49,7 @@ export interface CreateWorkflowInput {
 }
 
 export interface ReplaceWorkflowActionInput {
-  fromState: "created" | "submittingToVerifier";
+  fromState: "created" | "submittingToVerifier" | "awaitingVerifierResult";
   actionId: string;
   actionIdempotencyKey: string;
   actionEnvelopeHash: string;
