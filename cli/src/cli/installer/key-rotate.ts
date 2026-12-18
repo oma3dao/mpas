@@ -42,7 +42,7 @@ export async function runKeyRotate(args: string[], ctx: InstallerContext): Promi
   if (useKey) {
     ({ key: next, text: nextText } = await readKeyFile(resolve(useKey)));
     if (next.did === current.did) {
-      throw new InstallerError(`${resolve(useKey)} holds the current key. Use a new key made with \`mpas key generate\`.`);
+      throw new InstallerError(`${resolve(useKey)} holds the current key. Use a new key made with \`mpas key generate${homeFlag(paths, ctx.deps)}\`.`);
     }
   } else {
     next = await newKeyFile(suite ?? keySuite(current));
@@ -115,5 +115,5 @@ function printProcedure(ctx: InstallerContext, paths: ReturnType<typeof homePath
   if (verifier) {
     say(ctx, `  Each Proposer that uses this Verifier must run: mpas config --verifier-did ${account.did}`);
   }
-  say(ctx, `  To rotate without that gap next time, create the key first with \`mpas key generate\`, register its DID, then run \`mpas key rotate${homeFlag(paths, ctx.deps)} --use-key <file>\`.`);
+  say(ctx, `  To rotate without that gap next time, create the key first with \`mpas key generate${homeFlag(paths, ctx.deps)}\`, register its DID, then run \`mpas key rotate${homeFlag(paths, ctx.deps)} --use-key <file>\`.`);
 }

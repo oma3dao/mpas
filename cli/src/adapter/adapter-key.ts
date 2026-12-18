@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import { resolveMpasHome } from "../core/account-paths.js";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { JWK } from "jose";
@@ -22,8 +23,8 @@ export interface AdapterKeyFile {
  * account key every role keeps, `~/.mpas/keys/signing-key.json`, which `mpas init`
  * and the manual guides write. Versions up to 0.1.0-alpha.4 defaulted to `adapter.json`.
  */
-export function defaultAdapterKeyPath(env: NodeJS.ProcessEnv = process.env, home: string = homedir()): string {
-  return env.MPAS_ADAPTER_KEY ?? join(home, ".mpas", "keys", "signing-key.json");
+export function defaultAdapterKeyPath(env: NodeJS.ProcessEnv = process.env, home: string = homedir(), accountHome = resolveMpasHome(undefined, env, home)): string {
+  return env.MPAS_ADAPTER_KEY ?? join(accountHome, "keys", "signing-key.json");
 }
 
 /** No key file at the path a command was given or defaulted to. The message names the path and the flag. */

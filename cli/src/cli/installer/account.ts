@@ -1,3 +1,4 @@
+import { resolveMpasHome } from "../../core/account-paths.js";
 import { createHash } from "node:crypto";
 import { chmod, mkdir, readdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
@@ -5,7 +6,7 @@ import { KeyManager } from "@oma3/mpas/key-manager";
 import { didJwkToJwk, generateMpasKey, isDidJwk } from "../../core/did-jwk.js";
 import type { Did } from "../../core/types.js";
 import type { InstallerDependencies } from "./deps.js";
-import { InstallerError } from "./errors.js";
+import { InstallerError, usageError } from "./errors.js";
 
 export const ROLES = ["proposer", "maintainer", "verifier"] as const;
 export type Role = (typeof ROLES)[number];
@@ -76,7 +77,11 @@ export function homePaths(home: string) {
 export type HomePaths = ReturnType<typeof homePaths>;
 
 export function resolveHome(flag: string | undefined, deps: InstallerDependencies): string {
-  return resolve(flag ?? deps.env.MPAS_HOME ?? join(deps.homedir, ".mpas"));
+  try {
+    return resolveMpasHome(flag, deps.env, deps.homedir);
+  } catch (error) {
+    throw usageError(error instanceof Error ? error.message : String(error));
+  }
 }
 
 /** Directories each role needs, created with mode 0700 when missing. */
