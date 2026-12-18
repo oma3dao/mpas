@@ -6,9 +6,7 @@ Invalid maintainer Approvals are ignored and reported instead of rejecting the w
 
 Approvals may sign `reviewArtifact`. The adapter compares it with its verified loaded plugin artifact and supplies the unsigned `expectedReviewArtifact` hint. Generic approvals remain supported. Complete authorization requirements preserve nested choices and already-satisfied branches, with limits of four array levels and 32 thresholds. The fresh-Action-ID lifecycle is unchanged.
 
-Release the SDK and update the CLI's published SDK dependency and lockfile before shipping these CLI changes. Working-tree integration tests use the local SDK; this is not a published-package release check. Upgrade verifiers before signers emit `reviewArtifact`, and upgrade all requirement readers before deploying nested policies. The separate coordination server and maintainer applications are not included in this implementation.
-
-**Merge blocker:** the current CI build and published-dependency tests still install `@oma3/mpas@0.1.0-alpha.15`, which lacks these APIs. Release the SDK change first, then update the CLI and generated-bridge dependency pins and CLI lockfile before merging the consumer changes.
+The CLI and newly generated bridges use published SDK alpha.16, which accepts version 1 and version 2 plugins. Upgrade verifiers before signers emit `reviewArtifact`, and upgrade all requirement readers before deploying nested policies. The separate coordination server and maintainer applications are not included in this implementation.
 
 Adapter startup records the accepted governed set in `accepted-plugins/` alongside its dispatch journal, outside the configuration directory. Status, validation, and dry-run commands do not update it. A failed history write produces a warning; it does not prevent startup. The acceptance prompt shows additions/removals, with the full governed set under D.
 
@@ -35,10 +33,65 @@ mpas --help
 Before the first `@oma3/mpas-cli` release, build it from this folder instead:
 `npm ci && npm run build && npm link`.
 
-Each participant has their own account: one MPAS home (`~/.mpas`, or
-`--home <dir>`) with one signing key. Every command works without a terminal,
+Each participant has their own account: one MPAS home selected by `--home <dir>`,
+then `MPAS_HOME`, then `~/.mpas`, with one signing key. Every command works without a terminal,
 for example when an agent runs it, as long as the flags are given; `local`
 stands for the loopback default URL. Prompts appear only on a terminal.
+
+### Upgrading an existing custom-home installation
+
+Account paths now consistently use `--home`, then `MPAS_HOME`, then `~/.mpas`.
+Empty home selections and repeated `--home` flags are rejected. Path-specific
+flags and environment overrides still take precedence over account defaults.
+Earlier runtime commands could use `~/.mpas` even when the installer or service
+used a custom home. Do not assume all existing state is in one directory.
+
+Before upgrading:
+
+1. Record the running service's command, environment and working directory,
+   including path overrides. Resolve relative paths against that working
+   directory. Inspect both the custom home and the old `~/.mpas` locations;
+   use the service configuration to identify the files actually in use, not
+   simply the newest-looking directory.
+2. Let pending work finish, stop the adapter and related processes, and back up
+   the existing signing key, deployment/bridge/signer configs, credentials
+   (including OAuth sessions), dispatch journal and relay state with their
+   permissions intact. Do not expose credential or key contents in logs.
+3. Keep using those exact files after upgrading. For an existing Verifier,
+   explicitly pin the original dispatch journal and relay state in its service
+   command or environment. For example (replace every path with your recorded
+   absolute path, and retain the existing relay URL and other service options):
+
+   ```sh
+   mpas adapter start --home '/srv/mpas/custom account' \
+     --config-dir '/srv/mpas/existing config' \
+     --credential-dir '/srv/mpas/existing credentials' \
+     --adapter-key '/srv/mpas/existing keys/adapter.json' \
+     --journal-path '/srv/mpas/existing journal/dispatch-ledger.jsonl' \
+     --verifier-relay-url 'https://your-relay.example' \
+     --verifier-relay-state '/srv/mpas/existing journal/verifier-relay.json'
+   ```
+
+   The equivalent overrides are `MPAS_CONFIG_DIR`, `MPAS_CREDENTIAL_DIR`,
+   `MPAS_ADAPTER_KEY`, `MPAS_JOURNAL_PATH`, and `MPAS_VERIFIER_RELAY_STATE`.
+   The old `MPAS_VERIFIER_COORDINATION_STATE` and
+   `--verifier-coordination-state` remain aliases. Use the actual legacy
+   `verifier-coordination.json` path if that is the file in use. Direct-mode
+   adapters omit the relay URL/state options. Existing installations that use
+   `keys/adapter.json` must retain an explicit key override; the account default
+   is now `keys/signing-key.json`.
+4. Verify the service starts with the intended key, credentials, original
+   dispatch ledger and relay state before accepting new work. Retain the
+   backups and old paths until the upgrade is verified. Do not test preservation
+   by resubmitting a real side-effecting Action.
+
+**Do not start an existing Verifier with an empty dispatch ledger.** The ledger
+is its durable replay protection: a previously dispatched Action is rejected as
+`REPLAY_DETECTED` with the original journal but appears `absent` in a new one.
+If still otherwise valid, it could execute again. Relay cursor/response-retry
+state must also be preserved, but it does not replace the dispatch ledger.
+There is no automatic migration or merging of account directories; explicit
+path overrides let you preserve existing state in place.
 
 ### Proposer
 
@@ -555,7 +608,7 @@ mpas adapter start \
 
 `adapter start` does not bind a local Coordination Service port. The combined `daemon start` command is reserved for local deployments that intentionally run both services and rejects hosted-Verifier options.
 
-The adapter authenticates as its configured Verifier DID, opens the relay notification WebSocket, and performs an authenticated relay poll on connection and after every work-available notification. It also polls every 30 seconds as recovery for a lost notification. Cursor and response-retry state are stored in `~/.mpas/journal/verifier-relay.json` by default. If the former `verifier-coordination.json` file already exists, the adapter loads it and migrates its legacy state shape when next saved. That cache preserves exact response bytes across delivery retries; the dispatch ledger independently prevents Action re-execution.
+The adapter authenticates as its configured Verifier DID, opens the relay notification WebSocket, and performs an authenticated relay poll on connection and after every work-available notification. It also polls every 30 seconds as recovery for a lost notification. Cursor and response-retry state are stored in `journal/verifier-relay.json` under the selected account home by default. If the former `verifier-coordination.json` file already exists, the adapter loads it and migrates its legacy state shape when next saved. That cache preserves exact response bytes across delivery retries; the dispatch ledger independently prevents Action re-execution.
 
 The Verifier fails closed if a delivery is malformed or its payload is not an `ActionRequest`. It does not advance the affected cursor, stops background polling, and emits a `fatal_error` event. Restarting alone will encounter the same delivery; the Action Relay operator must remove or quarantine the invalid delivery before restarting the adapter.
 
@@ -578,7 +631,7 @@ See [tests/README.md](tests/README.md) for the full test guide, including focuse
 
 ## Building and selecting signature suites
 
-The demo installs the published `@oma3/mpas@0.1.0-alpha.15` package from the npm
+The demo installs the published `@oma3/mpas@0.1.0-alpha.16` package from the npm
 registry. Do not point it at a local `file:` SDK path or `node_modules` symlink
 when validating a release:
 

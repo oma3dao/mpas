@@ -72,7 +72,9 @@ describe("runGenerate", () => {
     });
     expect(bridgePackage.license).toBe("Apache-2.0");
     expect(bridgePackage.scripts.build).toContain("copyFileSync('src/tools.json', 'dist/tools.json')");
-    expect(bridgePackage.dependencies["@oma3/mpas"]).toBe("0.1.0-alpha.15");
+    const sdkVersion = bridgePackage.dependencies["@oma3/mpas"];
+    expect(sdkVersion).toBe("0.1.0-alpha.16");
+    expect(await readFile(join(appDir, "bridge", "README.md"), "utf8")).toContain(sdkVersion);
     expect(bridgePackage.dependencies["@modelcontextprotocol/server"]).toBe("2.0.0");
     expect(bridgePackage.dependencies["@modelcontextprotocol/sdk"]).toBeUndefined();
   });
@@ -86,9 +88,10 @@ describe("runGenerate", () => {
     const classification = await readJson<{ operations: Record<string, { impact: string }> }>(
       join(appDir, "build-artifacts", "classification.json"),
     );
-    const plugin = await readJson<{ operations: Record<string, { impact: string }> }>(join(appDir, "plugin.json"));
+    const plugin = await readJson<{ version: string; operations: Record<string, { impact: string }> }>(join(appDir, "plugin.json"));
 
     const names = ["create_issue", "delete_branch", "merge_pull_request"];
+    expect(plugin.version).toBe("2");
     expect(snapshot.tools.map((tool) => tool.name)).toEqual(names);
     expect(Object.keys(classification.operations)).toEqual(names);
     expect(Object.keys(plugin.operations)).toEqual(names);

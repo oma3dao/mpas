@@ -4,7 +4,7 @@ import { homePaths, resolveHome } from "./account.js";
 import { runConfig } from "./config.js";
 import { createContext, type InstallerContext } from "./context.js";
 import { defaultInstallerDependencies, type InstallerDependencies } from "./deps.js";
-import { InstallerError } from "./errors.js";
+import { InstallerError, usageError } from "./errors.js";
 import { runInit } from "./init.js";
 import { runKeyRotate } from "./key-rotate.js";
 import { acquireHomeLock } from "./lock.js";
@@ -22,7 +22,11 @@ const LEGACY_VALIDATE_FLAGS = ["--config-dir", "--credential-dir", "--bridge-dir
 
 function flagValue(args: string[], flag: string): string | undefined {
   const index = args.indexOf(flag);
-  return index >= 0 ? args[index + 1] : undefined;
+  if (index < 0) return undefined;
+  if (args.indexOf(flag, index + 1) >= 0) throw usageError(`${flag} may be given only once.`);
+  const value = args[index + 1];
+  if (!value || value.startsWith("--")) throw usageError(`${flag} requires a value.`);
+  return value;
 }
 
 /** Returns the installer command for these arguments, or undefined when another CLI command handles them. */
@@ -54,12 +58,13 @@ export async function runInstallerCommand(
 ): Promise<CliResult | undefined> {
   if (!INSTALLER_ROOTS.has(args[0] ?? "")) return undefined;
   const deps = { ...defaultInstallerDependencies(), ...overrides };
-  const selected = selectCommand(args, deps);
-  if (!selected) return undefined;
-  const ctx = createContext(deps, io);
-  const paths = homePaths(resolveHome(flagValue(args, "--home"), deps));
   let release: (() => Promise<void>) | undefined;
   try {
+    // Validate the selection before command routing, locking, or recovery can write.
+    const paths = homePaths(resolveHome(flagValue(args, "--home"), deps));
+    const selected = selectCommand(args, deps);
+    if (!selected) return undefined;
+    const ctx = createContext(deps, io);
     // One command at a time per home. A home that does not exist yet has nothing to protect, except from init.
     if (selected.command === runInit || existsSync(paths.home)) {
       release = await acquireHomeLock(paths, deps);

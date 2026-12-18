@@ -10,7 +10,8 @@
   },
   "scripts": {
     "build": "rm -rf dist && tsc -p tsconfig.json",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:generated": "node tests/check-generated-bridge.mjs"
   },
   "dependencies": {
     "json-canonicalize": "2.0.0",
