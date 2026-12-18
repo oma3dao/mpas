@@ -217,12 +217,12 @@ class PluginToolGenerator {
 }
 ```
 
-- Reads the plugin's `operations` array.
+- Reads the plugin's `operations` object.
 - For each operation, generates an MCP tool definition:
-  - `name` = operation `name`
+  - `name` = the key in `operations`
   - `description` = operation `description`
   - `inputSchema` = extracted from `executionPayloadSchema.properties.arguments`
-- Validates the plugin has at least one operation.
+- Test that `loadPlugin` accepts `operations: {}` in both plugin versions with empty and populated tool surfaces. Reject missing or malformed `operations` and verify that the loader adds no descriptors.
 
 **Done when:** Loading the GitHub plugin fixture produces 3 MCP tool definitions matching the operations. Input schemas match the argument shapes from the plugin.
 
