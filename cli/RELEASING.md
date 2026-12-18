@@ -12,102 +12,145 @@ which also covers organization access and account rules.
   `sdk/protocol/RELEASING.md`.
 - Confirm the name is unclaimed: `npm view @oma3/mpas-cli` returns 404.
 
-## Alpha release process
+## Prepare the release PR
 
-Alpha versions use the `0.1.0-alpha.N` format and the npm `alpha` dist-tag.
-From the directory containing the `mpas` repository, run the following,
-replacing `N` with the next alpha number:
+Choose an unused version with `npm view @oma3/mpas-cli versions --json`.
+Replace `N` with the next alpha number. Prepare the version change on
+the release branch, starting at the repository root.
 
 ```sh
 cd cli
-npm ci
 npm version 0.1.0-alpha.N --no-git-tag-version
+```
+
+Commit `cli/package.json` and `cli/package-lock.json` with the release.
+If the CLI needs a new SDK, publish that SDK first and pin the exact published
+version in both files. Keep local SDK links out of the release.
+
+Merge the reviewed PR into **oma3dao/mpas main** and wait for CI to pass.
+Use the resulting main commit, especially after a squash merge. Never publish
+from the PR checkout or bump the version during publication.
+
+## Build and test the merged version
+
+Start a fresh Bash session. Run these blocks in order in that session, replacing
+`N` with the same number. Stop on any error or unexpected output. The fresh
+clone makes `origin` the official repository even if you develop in a fork.
+
+```sh
+set -euo pipefail
+version=0.1.0-alpha.N
+[[ "$version" =~ ^0\.1\.0-alpha\.[0-9]+$ ]] || exit 1
+tag=cli-v$version
+release=$(mktemp -d)
+echo "Release directory $release"
+git clone --single-branch --branch main https://github.com/oma3dao/mpas.git "$release/mpas"
+cd "$release/mpas/cli"
+sha=$(git rev-parse HEAD)
+test -z "$(git status --porcelain)"
+test "$(node -p 'require("./package.json").name')" = "@oma3/mpas-cli"
+test "$(node -p 'require("./package.json").version')" = "$version"
+test "$(node -p 'require("./package-lock.json").version')" = "$version"
+printf '%s  %s\n' "$tag" "$sha"
+npm ci
 npm run typecheck
 npm test
 npm run build
-npm pack --dry-run
-npm pack
+npm pack --dry-run --ignore-scripts
+npm pack --ignore-scripts --pack-destination "$release"
+tarball="$release/oma3-mpas-cli-$version.tgz"
+integrity="sha512-$(openssl dgst -sha512 -binary "$tarball" | openssl base64 -A)"
+printf '%s\n' "$integrity"
 ```
 
-Inspect the pack output. It must contain only `dist/` (including
-`dist/bundled/skills/`), `package.json`, `README.md`, `LICENSE`, and `NOTICE`.
-It must not contain `tests/`, any key file, or `dist/bundled/registry/`: the
-CLI bundles no application data, so application changes never need a release.
-Skill changes do ship with this release. The build empties `dist/` first, so
-files from deleted sources never ship. This check prints nothing when the
-tarball is clean:
+Inspect the file list. Expect `dist/` (including `dist/bundled/skills/`),
+`package.json`, `README.md`, `LICENSE` and `NOTICE`. Stop if you see tests,
+keys or `dist/bundled/registry/`. The CLI bundles skills and downloads
+application data separately.
+
+Run both installation forms outside the checkout. The last command reads
+the public Railway application from GitHub. Check the source URL and plugin
+`artifactDid` before proceeding. It should save a Verifier configuration draft.
 
 ```sh
-tar -tzf oma3-mpas-cli-0.1.0-alpha.N.tgz | grep -E "^package/tests/|dist/bundled/registry/|signing-key|test-keys|\.pem$"
+(
+  cd "$release"
+  export npm_config_cache="$release/cache"
+  npm install -g --prefix "$release/installed" "$tarball"
+  mpas="$release/installed/bin/mpas"
+  "$mpas" --help
+  npx -y "file:$tarball" --help
+  "$mpas" init proposer --home "$release/proposer" --coordination local --action local
+  "$mpas" init verifier --home "$release/verifier" --action local --mode direct
+  "$mpas" mcp add --home "$release/verifier" https://github.com/oma3dao/mpas-applications/tree/main/applications/railway
+)
 ```
 
-The next two checks run the tarball outside the repository. Each one works in
-its own temporary folder, keeps npm's cache there too, and deletes the folder
-on its last line, so nothing from MPAS stays on the machine. Paste each block
-whole: the last line runs even if a check fails.
+## Publish with your security key
 
-Install the tarball, run the CLI, set up a Proposer, and install a real
-application from its folder URL as a Verifier. The `mcp add` line downloads
-from GitHub and prints the source URL and the plugin's `artifactDid` before
-writing a draft:
-
-```sh
-tmp=$(mktemp -d)
-npm_config_cache="$tmp/cache" npm install -g --prefix "$tmp" ./oma3-mpas-cli-0.1.0-alpha.N.tgz
-"$tmp/bin/mpas" --help
-"$tmp/bin/mpas" init proposer --home "$tmp/proposer" --coordination local --action local
-"$tmp/bin/mpas" init verifier --home "$tmp/verifier" --action local --mode direct
-"$tmp/bin/mpas" mcp add --home "$tmp/verifier" https://github.com/oma3dao/mpas-applications/tree/main/applications/railway
-rm -rf "$tmp"
-```
-
-Check the one-shot form users run with `npx -y @oma3/mpas-cli@alpha`. It works
-because the package has a `mpas-cli` command named after the package:
-
-```sh
-tmp=$(mktemp -d)
-npm_config_cache="$tmp/cache" npx -y ./oma3-mpas-cli-0.1.0-alpha.N.tgz --help
-rm -rf "$tmp"
-```
-
-Commit the version and lockfile changes, complete review, and publish from the
-reviewed commit:
-
-```sh
-git commit -am "Release @oma3/mpas-cli 0.1.0-alpha.N"
-```
-
-Run the remaining commands from `cli`; the repository root has no
-`package.json`. Authenticate with npm using the web/passkey flow and verify
-the active identity:
+Sign in with your own npm account. Confirm the identity and match the printed
+commit to the green CI run on main. Check that the version and tag are unused.
+Keep the release directory until all checks and the tag push succeed.
 
 ```sh
 npm login --auth-type=web
 npm whoami
+npm view @oma3/mpas-cli versions --json
+git fetch origin main
+git merge-base --is-ancestor "$sha" FETCH_HEAD
+test "$(git rev-parse HEAD)" = "$sha"
+test -z "$(git status --porcelain)"
+existing=$(git ls-remote --refs origin "refs/tags/$tag")
+test -z "$existing"
+test "$integrity" = "sha512-$(openssl dgst -sha512 -binary "$tarball" | openssl base64 -A)"
 ```
 
-Publish the prerelease. `npm publish` rebuilds `dist/` from the committed
-source through `prepack`, so it does not upload the tarball made above:
+Publish the exact tested archive and approve npm's prompt with your USB key.
+Omitting the archive would run `prepack` again and rebuild the package.
 
 ```sh
-npm publish --access public --tag alpha
-npm dist-tag add @oma3/mpas-cli@0.1.0-alpha.N latest
+npm publish --access public --tag alpha "$tarball"
 ```
 
-Confirm the published version, the dist-tags, and a one-shot run:
+## Verify and tag
+
+Compare npm's SHA-512 integrity with the tested archive. Record it in an
+annotated Git tag on the exact source commit. This gives each version a
+lookup even when npm omits `gitHead` for a tarball upload.
 
 ```sh
-npm view @oma3/mpas-cli@alpha version
+test "$(npm view "@oma3/mpas-cli@$version" dist.integrity)" = "$integrity"
+test "$(npm view @oma3/mpas-cli@alpha version)" = "$version"
+git tag -a "$tag" "$sha" -m "@oma3/mpas-cli@$version $integrity"
+git push origin "refs/tags/$tag"
+test "$(git ls-remote origin "refs/tags/$tag^{}" | cut -f1)" = "$sha"
 npm dist-tag ls @oma3/mpas-cli
-tmp=$(mktemp -d)
-npm_config_cache="$tmp/cache" npx -y @oma3/mpas-cli@alpha --help
-rm -rf "$tmp"
+(cd "$release" && npm_config_cache="$release/registry-cache" npx -y @oma3/mpas-cli@alpha --help)
 ```
 
-Then delete the tarball made for the checks:
+To trace a release later, fetch the tags from the official repository and
+run `git show cli-v0.1.0-alpha.N`. Compare the tag's digest with npm's
+`dist.integrity` for that exact version.
+
+If publication times out, query the exact version and integrity before
+retrying. If the bytes match, finish any missing checks or tag push.
+Never move an existing release tag. Stop and investigate any mismatch.
+
+## Choose the default version
+
+`alpha` tracks prereleases. **Optional** — run the next block only if
+this verified version should also be the default for unqualified installs.
 
 ```sh
-rm oma3-mpas-cli-0.1.0-alpha.N.tgz
+npm dist-tag add "@oma3/mpas-cli@$version" latest
+test "$(npm view @oma3/mpas-cli@latest version)" = "$version"
+npm dist-tag ls @oma3/mpas-cli
 ```
 
-Stable releases use the `latest` dist-tag instead of `alpha`.
+For stable releases, use a stable version and the same tag prefix. Adjust
+the version check, publish to `latest` and verify `latest` throughout.
+Leave `alpha` unchanged.
+
+Record the version, commit, tag, integrity and final dist-tags in the release
+notes. Remove the temporary release directory, including the disposable
+account keys, after verification.

@@ -8,9 +8,8 @@ Contracts for everything emitted are specified in [`docs/features/bridge-generat
 
 - Node.js >= 22
 - The upstream MCP server runnable from your shell (any command: `node`, `npx`, `docker run -i`, a binary)
-- For building generated bridges: SDK `0.1.0-alpha.15` or later, either published
-  to npm or built locally. The candidate release must be published before a
-  generated package can install it from the registry.
+- Generated bridges install `@oma3/mpas@0.1.0-alpha.16` from npm. This SDK loads
+  the generated version 2 plugins and existing version 1 plugins.
 
 ## Setup
 
@@ -22,11 +21,15 @@ cd ../../bridge-generator
 npm ci
 npm run build
 npm test
+npm run test:generated
 ```
 
-The generated-bridge integration test builds against the repository's candidate
-SDK and checks P-256 signatures for direct submission, relay submission, and
-relay polling. Build the SDK first, as shown above.
+`npm test` checks P-256 signatures and shutdown with the local SDK.
+`npm run test:generated` installs a fresh bridge's declared dependencies from
+npm, builds it, starts it with its own plugin and checks MCP `tools/list`.
+Run this check whenever the generated plugin or SDK dependency changes.
+To test an SDK release candidate separately, run
+`npm run test:generated -- /absolute/path/to/sdk.tgz`.
 
 ## Two modes
 
@@ -50,12 +53,13 @@ Output:
 
 ```text
 applications/my-app/
-  plugin.json                     MpasApplicationPlugin — THE governed set; edit this (membership, DIDs, impacts)
+  plugin.json                     Application Plugin v2: validation, governance defaults, and review presentation
   registry-entry.json             Application Registry draft (PLACEHOLDERs unless --org-config given)
   harness-config.json             Input for the compat/approval harnesses
   build-artifacts/                Advisory/debug artifacts — not governance controls
     tools-list.snapshot.json      Verbatim tool surface + toolSurface hash (regen uses it to remember your removals)
-    metadata.json                 Server info, protocol version, capture timestamp
+    metadata.json                 Server info, capture timestamp, prior default governed set
+    plugin-review.txt             Changed tools/governance, stale wording, missing explanations, invalid references
     classification.json           Heuristic impact suggestions to consult while editing plugin.json
   bridge/
     src/index.ts                  The generated bridge MCP runtime
@@ -63,6 +67,8 @@ applications/my-app/
     package.json / tsconfig.json / README.md
   CHANGELOG.md                    Yours; never overwritten
 ```
+
+Regeneration preserves authored presentation text and validates the resulting plugin with the local SDK. Correct any invalid references reported in `plugin-review.txt` before releasing. A failed validation keeps the previous comparison baseline so the next run still reports changes that need review. If you preserve `bridge/package.json` with `.generator-keep`, check that its SDK can load the regenerated plugin.
 
 `--org-config` fills publisher/application identity in the registry entry:
 

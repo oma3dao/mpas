@@ -80,12 +80,16 @@ applications/<name>/
     classification.json           # Draft impact classification (Section 3.4)
   bridge/
     README.md                     # Generated usage doc
-    package.json                  # Depends on @oma3/mpas + @modelcontextprotocol/sdk
+    package.json                  # Depends on @oma3/mpas + @modelcontextprotocol/server
     tsconfig.json
     src/index.ts                  # Generated bridge runtime
     src/tools.json                # Verbatim discovered MCP Tool objects
   CHANGELOG.md                    # Created once, never overwritten
 ```
+
+The generated `bridge/package.json` MUST specify an exact published SDK version
+that can load the emitted `plugin.json`. A clean install of the generated bridge
+must start and list the discovered tools without linking the generator's local SDK.
 
 ### 3.2 `tools-list.snapshot.json`
 

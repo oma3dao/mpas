@@ -65,7 +65,10 @@ describe("Phase 5: help text and operator docs", () => {
     const text = await read("RELEASING.md");
     for (const step of [
       "@oma3/mpas-cli", "npm pack --dry-run", "npm install -g --prefix", "npm login --auth-type=web",
-      "npm publish --access public --tag alpha", "npm dist-tag ls @oma3/mpas-cli", "npx -y @oma3/mpas-cli@alpha --help",
+      "git clone --single-branch --branch main https://github.com/oma3dao/mpas.git",
+      "git status --porcelain", 'git merge-base --is-ancestor "$sha" FETCH_HEAD',
+      'npm publish --access public --tag alpha "$tarball"', "dist.integrity", "tag=cli-v$version",
+      'git tag -a "$tag" "$sha"', "npm dist-tag ls @oma3/mpas-cli", "npx -y @oma3/mpas-cli@alpha --help",
     ]) {
       expect(text, step).toContain(step);
     }

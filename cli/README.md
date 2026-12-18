@@ -1,5 +1,15 @@
 # @oma3/mpas-cli
 
+## Unreleased: plugin review and approvals update
+
+Invalid maintainer Approvals are ignored and reported instead of rejecting the whole Action Package. **An Action previously rejected can now execute when the remaining verified Approvals satisfy policy.** Proposer verification failures, malformed bundles, and verified decision conflicts retain their existing failure behavior. Monitoring must read `ignoredApprovals` on every response, including execution, rather than relying only on rejection codes.
+
+Approvals may sign `reviewArtifact`. The adapter compares it with its verified loaded plugin artifact and supplies the unsigned `expectedReviewArtifact` hint. Generic approvals remain supported. Complete authorization requirements preserve nested choices and already-satisfied branches, with limits of four array levels and 32 thresholds. The fresh-Action-ID lifecycle is unchanged.
+
+The CLI and newly generated bridges use published SDK alpha.16, which accepts version 1 and version 2 plugins. Upgrade verifiers before signers emit `reviewArtifact`, and upgrade all requirement readers before deploying nested policies. The separate coordination server and maintainer applications are not included in this implementation.
+
+Adapter startup records the accepted governed set in `accepted-plugins/` alongside its dispatch journal, outside the configuration directory. Status, validation, and dry-run commands do not update it. A failed history write produces a warning; it does not prevent startup. The acceptance prompt shows additions/removals, with the full governed set under D.
+
 The reference `mpas` command: participant account setup, plus the local MPAS (Multi-Party Action Security) services — Credential Adapter daemon, Coordination Service, and Signer Server.
 
 MPAS is a protocol for multi-party approval of AI agent actions. Instead of giving agents direct access to privileged APIs (GitHub, cloud providers, databases), MPAS routes actions through a Credential Adapter that enforces policy-based approval workflows before execution.
@@ -621,7 +631,7 @@ See [tests/README.md](tests/README.md) for the full test guide, including focuse
 
 ## Building and selecting signature suites
 
-The demo installs the published `@oma3/mpas@0.1.0-alpha.15` package from the npm
+The demo installs the published `@oma3/mpas@0.1.0-alpha.16` package from the npm
 registry. Do not point it at a local `file:` SDK path or `node_modules` symlink
 when validating a release:
 
