@@ -149,14 +149,14 @@ A drop-in replacement MCP server that exposes the same or compatible tools as th
 The bridge flow:
 
 1. Agent calls a tool on the bridge.
-2. Bridge constructs an Action Package (using `@oma3/mpas`) and sends it to the Credential Adapter (localhost).
+2. Bridge constructs A1 using `@oma3/mpas` and sends it to its configured Verifier directly or through a relay.
 3. Credential Adapter evaluates policy:
    - If auto-approved: dispatches to the upstream server and returns the result.
    - If approvals needed: returns to the bridge that additional approvals are required.
-4. Bridge submits the pending action to the Coordination Service (localhost).
-5. Coordination Service solicits approvals from configured approvers.
-6. Once sufficient approvals are collected, Coordination Service returns them to the bridge.
-7. Bridge constructs a new Action Package with the approvals and resubmits to the Credential Adapter.
+4. Bridge creates replacement A2 with fresh Approvals and explicitly submits the A2 workflow and its hash-bound requirements to Coordination.
+5. Coordination offers review only to authorized eligible Signers in those requirements.
+6. Once sufficient approvals are collected, Coordination returns the completed package to the bridge.
+7. Bridge submits completed A2 to the same Verifier for the first time.
 8. Credential Adapter verifies the approvals meet policy, then dispatches to the upstream server.
 9. Bridge returns the result to the agent.
 
@@ -246,6 +246,9 @@ applications/<name>/build-artifacts/
 ```
 
 The snapshot captures what the upstream exposes at a point in time, enabling detection of upstream changes when the MCP server is updated.
+
+For the [Proposer CLI](../proposer-cli-mcp/plan.md), test that the snapshot
+and metadata reproduce the generated bridge's surface and optional image pin.
 
 ---
 

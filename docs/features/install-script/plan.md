@@ -4,7 +4,7 @@
 
 **Created:** 2026-10-07
 
-**Updated:** 2026-10-10
+**Updated:** 2026-12-18
 
 **Status:** Phases 0 to 5 implemented and released as `0.1.0-alpha.1`. Phase 6, install from a URL, is implemented and not yet released. See Implementation status.
 
@@ -174,7 +174,7 @@ Verifier:
 - A replacement draft from a registry with a newer plugin writes a second plugin file. The plugin file the live config names is byte-identical afterwards, and the live config still loads.
 - `--plugin` is still checked against `artifactDid`. `--config-template` skips the digest check.
 
-Harness, shared by maintainer init and proposer add:
+Harness tests shared by Maintainer `init` and Proposer `mpas mcp add`
 
 - Maintainer `init --harness cursor` with a pre-existing unrelated server: writes the signer config and one `mpas-coordination` entry. The other server is unchanged. No application bridge. Stdout has the maintainer prime directive and names the selected harness file.
 - Codex calls the injected `codex mcp add` with `CODEX_HOME` set to the role-specific home. It does not target `~/.codex` unless `--harness-home` points there.
@@ -260,6 +260,44 @@ End-to-end and docs:
 - The Phase 4 end-to-end test installs its fixture application from a fixture URL for both the Proposer and the Verifier.
 - `mpas --help`, the opening section of `cli/README.md`, `cli/guides/proposer.md`, `credential-adapter.md`, and `setup-macos.md` show `mpas mcp add <url>`, say where to find a URL (the registry's `source` field today), and say that installing trusts the source URL. Until the release gate passes, they keep the manual steps beside it. The `docs.test.ts` checks are updated to match.
 - `cli/RELEASING.md` and the Release section below drop the sentence about the registry snapshot shipping with each release.
+
+## Phase 7 — CLI-only Proposer installation (planned)
+
+Implement §9.7 in the existing URL installer. Share validation and transaction
+handling with §9.5. Keep harness registration and bridge package lookup on
+the MCP harness path. Bundle only `SKILL.md` for the CLI skill and support
+offline validation of installed discovery data and destinations.
+
+Run I01 and I08–I12 with two applications, two CLI versions and temporary
+skills directories, including a path with spaces. Verify the required
+`--skills-dir` usage error before any download or write. Check permissions,
+no implicit home copy and a report limited to the selected destination.
+
+Test absent and byte-identical files, upgrades, local edits and unrelated
+`SKILL.md` content. Check the first free backup name, byte preservation,
+the exact §11 report and no writes on an identical repeat. Exercise backup
+collisions, failed writes and interruption before and after atomic replacement.
+Verify the active file stays complete and all unrelated files survive.
+Refuse symlinks without following them or offering a bypass.
+
+Change directories on a refresh and on a second application. Delete the
+active skill and reinstall in both the same and a different folder. Confirm
+the installer never inspects or changes another harness's copy. No prompts
+or extra flags.
+
+Check `proposer/skills.jsonl` after each step. Verify one line per creation
+or replacement, including repeated changes to the same path, and the §11
+fields and actual backup name. Identical copies, refusals and rollbacks
+leave the log untouched. Preserve existing lines byte for byte. Verify
+a failed append or symlink at the log path produces a warning without
+undoing the installation or following the link.
+
+Use the [Proposer CLI plan](../proposer-cli-mcp/plan.md) phases 1, 2 and 4
+for the required tests and evidence. Rerun the Phase 6 suite, including
+Maintainer, Verifier and harness installation. Exercise both clients in the
+same home and verify their configs, skills and workflow stores stay separate.
+The CLI-only gate does not require a published application bridge. It does
+not replace the harness release gate below.
 
 ## Release (performed by a person)
 

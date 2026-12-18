@@ -8,7 +8,7 @@
 
 **MCP protocol version:** `2026-07-28`
 
-**Depends on:** [MPAS Core Specification v0.4](./mpas-specification.md), [MPAS HTTP Profile](./mpas-profile-http.md), [MPAS MCP Execution Profile](./mpas-profile-mcp.md), and the official MCP extension `io.modelcontextprotocol/tasks`
+**Depends on:** [MPAS Core Specification v0.4](./mpas-specification.md), [MPAS HTTP Profile v0.4](./mpas-profile-http.md), [MPAS MCP Execution Profile](./mpas-profile-mcp.md), and the official MCP extension `io.modelcontextprotocol/tasks`
 
 **Feature records:** [Official MCP Tasks integration](../docs/features/mcp-tasks/spec.md), [temporary conventional-client compatibility](../docs/features/mcp-client-compatibility/spec.md), [reduced proposer-bridge polling](../docs/features/reduce-polling/spec.md)
 
@@ -216,13 +216,13 @@ displays it MUST handle them and MUST reject requirements beyond the Core limits
 | Bridge workflow state | Task status | Authorization state |
 |---|---|---|
 | `created` | `working` | `submitted` |
-| `awaitingApprovals` | `working` | `authorization_required` |
+| `submittingToCoordination`, `awaitingApprovals` | `working` | `authorization_required` |
 | `readyForSubmission`, `submittingToVerifier` | `working` | `approvals_collected` |
 | `awaitingVerifierResult` | `working` | `pending` |
 | `resolved`, `unresolvable` | `completed` | Metadata omitted |
 | `cancelled` | `cancelled` | Metadata omitted |
 
-The bridge MUST use `readyForSubmission` in Task metadata and persisted workflow state.
+While registration with Coordination is pending, `authorization_required` does not imply that Maintainers can already see the request. The bridge MUST use `readyForSubmission` in Task metadata and persisted workflow state.
 
 ## 6. Task Results
 

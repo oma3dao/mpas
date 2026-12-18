@@ -4,13 +4,13 @@
 
 **Created:** 2026-10-07
 
-**Updated:** 2026-10-10
+**Updated:** 2026-12-18
 
 **Affects:** `cli/src/cli/`, `cli/package.json`, `cli/README.md`, participant guides in `cli/guides/`, the `source` field in `application-registry/README.md`
 
 **Companion:** [plan.md](./plan.md)
 
-**SDK:** No protocol-SDK change is required. The installer calls the published `@oma3/mpas` key and DID helpers.
+**SDK:** No protocol-SDK change is required. The installer uses the published `@oma3/mpas` key, DID and upstream binding helpers.
 
 ---
 
@@ -25,8 +25,8 @@ Setup order across three accounts:
 1. Each participant runs `mpas init <role>`, which prints that account's DID. No `init` needs another participant's DID.
 2. Participants exchange DIDs out of band.
 3. The Verifier runs `mpas mcp add <url>`, adds each Proposer and Maintainer DID with `mpas signer add`, follows the application's README to set credentials, and moves the draft into `config/` once `mpas config validate` passes.
-4. The Proposer stores the Verifier DID with `mpas config` (unless entered at init) and runs `mpas mcp add <url>`.
-5. Each agent's operator pastes the printed role preamble into the harness instruction file.
+4. The Proposer stores the Verifier DID with `mpas config` (unless entered at init) and runs `mpas mcp add <url>` for an MCP harness or `mpas proposer add <url> --skills-dir <dir>` for shell access (§9.7). The latter also accepts application-specific destinations.
+5. Each agent's operator puts the printed role preamble in the agent's instructions.
 
 ## 2. Problem
 
@@ -54,7 +54,7 @@ Participants use different service URLs. A local demo uses loopback. SignerSet u
 - Publishing application bridges, or writing application READMEs and templates. `mpas mcp add` reads the application folder described in §9.5.
 - Finding applications. The CLI does not read a registry. Discovery happens elsewhere: today the registry in this repository, later perhaps an on-chain registry or a third-party directory. Each of them only supplies the URL that `mpas mcp add` takes.
 - A Homebrew formula.
-- A non-MCP CLI package command. `mpas mcp` is the MCP command group so a later command group can install other client packages.
+- Installing clients for upstream protocols other than MCP.
 - Detecting which harness is running, or offering a checkbox list of bridges.
 - Editing `AGENTS.md`, `CLAUDE.md`, or any other instruction file.
 - Adding more than one application in a single `mpas mcp add` invocation.
@@ -82,13 +82,13 @@ npm install -g @oma3/mpas-cli@alpha
 mpas --help
 ```
 
-`@oma3/mpas-cli` is the package this feature publishes, created from `cli`. `@oma3/mpas` remains the protocol SDK and is not the command users install. The build copies the `integrations/skills/mpas-proposer/` and `mpas-maintainer/` folders (§11) into the package. It does not bundle `application-registry/`: application changes never need a CLI release (§9.5).
+`@oma3/mpas-cli` is the package this feature publishes, created from `cli`. `@oma3/mpas` remains the protocol SDK and is not the command users install. The build bundles the `integrations/skills/mpas-proposer/` and `mpas-maintainer/` folders and the single `integrations/skills/mpas-proposer-cli/SKILL.md` file (§11). It does not bundle `application-registry/`: application changes never need a CLI release (§9.5).
 
 A one-shot `npx -y @oma3/mpas-cli@alpha` may run `init`. The package keeps its `mpas` and `mpas-demo` commands and adds `mpas-cli`, the same program as `mpas`, because npm's one-shot form runs the command named after the package. Harness config written by these commands must not depend on a transient `npx` cache path or on the harness's `PATH` (§10). It records the absolute path of the `mpas` script that handled the command when that script is a real install. When the command itself was started through `npx`, the harness entry uses `npx` with the same pinned package version, in the form `npx -y --package @oma3/mpas-cli@<version> mpas ...`, because the package has more than one command.
 
 ## 7. Conventions for Every Command
 
-These rules apply to `init`, `config`, `config validate`, `key rotate`, `mcp add`, and `signer`. Each command's own flags, behavior, errors, and acceptance criteria are in its section of §9.
+These rules apply to `init`, `config`, `config validate`, `key rotate`, `mcp add`, `proposer add` and `signer`. Each command's own flags, behavior, errors, and acceptance criteria are in its section of §9.
 
 ### 7.1 Flags and prompts
 
@@ -128,7 +128,7 @@ Printed commands that act on this account include `--home <home>` unless the hom
 
 Only one `mpas` command works on a home at a time. Every command in this feature takes `update.lock` in the home before reading or writing it, and removes it when done. A command that finds the lock held by a running process changes nothing and exits nonzero, saying another `mpas` command is updating the home. A lock left by a process that is no longer running is removed, and the interrupted update it may have left is then recovered. This also keeps two `mpas signer` commands from overwriting each other's change.
 
-A command that changes more than one file in the home (`init`, `config`, `key rotate`, `mcp add`) first reads and parses every file it will rewrite. A malformed file stops the command before anything is written. It then writes each new file beside its target, keeps a copy of each file it replaces, records the set in `update-in-progress.json`, and commits with renames. The marker itself is always written to a temporary file and renamed into place, so it is never partly written. If the marker cannot be written, or cannot be updated to record a finished commit, the command undoes what it did. A marker that cannot be read stops every command with the paths of the kept copies, so the operator can restore them by hand. If a commit step fails, the command restores every file it already replaced and removes the files it created, so the key, `account.json`, and generated configs never describe different identities or URLs. If the process stops mid-commit, the next `mpas` command that opens the home rolls the interrupted update back, or finishes it when every rename already completed, and says which it did. Harness registration stays outside this procedure, as above.
+A command that changes more than one file in the home (`init`, `config`, `key rotate`, `mcp add`, `proposer add`) first reads and parses every file it will rewrite. A malformed file stops the command before anything is written. It then writes each new file beside its target, keeps a copy of each file it replaces, records the set in `update-in-progress.json`, and commits with renames. The marker itself is always written to a temporary file and renamed into place, so it is never partly written. If the marker cannot be written, or cannot be updated to record a finished commit, the command undoes what it did. A marker that cannot be read stops every command with the paths of the kept copies, so the operator can restore them by hand. If a commit step fails, the command restores every file it already replaced and removes the files it created, so the key, `account.json`, and generated configs never describe different identities or URLs. If the process stops mid-commit, the next `mpas` command that opens the home rolls the interrupted update back, or finishes it when every rename already completed, and says which it did. Harness registration stays outside this procedure, as above.
 
 ### 7.6 Managed layout
 
@@ -177,11 +177,15 @@ Under the MPAS home:
 | `mcp-server-configs/<app>-mcp-bridge-config.json` | Proposer | config |
 | `plugins/<app>-plugin-<cid>.json` | Proposer and Verifier | verified plugin copy; `<cid>` is the `artifactDid` without `did:artifact:`. Never replaced with different content. |
 | `installed/<app>.json` | Proposer and Verifier | the source URL and what `mpas mcp add` installed from it (§9.5) |
+| `proposer/<name>/install.json` | CLI Proposer | local installation and optional routes (§9.7) |
+| `proposer/<name>/tools-list.snapshot.json` | CLI Proposer | complete captured definitions |
+| `workflows/proposer/tasks.db` | CLI Proposer | private task store, separate from `workflows/<app>.db` |
+| `proposer/skills.jsonl` | CLI Proposer | append-only history of skill installations and updates (§11) |
 | `update-in-progress.json` | All roles | present only while a multi-file update is being committed (§7.5) |
 | `update.lock` | All roles | present only while an `mpas` command is working on the home (§7.5) |
 | `config/drafts/<app>-adapter-config.json` | Verifier | deployment config draft |
 | `config/<app>-adapter-config.json` | Verifier | live deployment config, moved in by the operator |
-| `skills/mpas-<role>/` | Proposer and Maintainer | copy of the bundled skill |
+| `skills/mpas-<role>/` | MCP harness Proposer and Maintainer | copy of the bundled harness skill |
 
 `account.json` holds `version` (`"1"`), `type` (`"MpasAccount"`), `did`, `roles`, and, when set, `coordinationUrl`, `actionUrl`, `verifierMode`, and `verifierDid`. It is mode `0600`.
 
@@ -290,8 +294,9 @@ mpas config [--coordination <url>] [--action <url>] [--mode direct|relay] [--ver
 
 Requires an account. It does not edit a harness, the key, or a deployment config. It refuses to rewrite a bridge or signer config that is not in the managed layout (§7.6).
 
-- Proposer: `--verifier-did` stores the designated Verifier DID and rewrites `actionEndpoint.verifierDid` in existing bridge configs. Repeating the stored DID is a no-op. A different DID replaces it.
+- Proposer: `--verifier-did` stores the Proposer-selected Verifier DID and rewrites `actionEndpoint.verifierDid` in existing bridge configs. Repeating the stored DID is a no-op. A different DID replaces it.
 - `--coordination` and `--action` replace the saved URLs for the roles that use them, and rewrite configs that already exist. Key rotation is `mpas key rotate` (§9.4).
+- CLI Proposer: saved account changes apply to new calls with inherited settings. Leave explicit route lists and stored tasks untouched. Warn that removing a route can prevent pending work from progressing.
 - Verifier: `--mode direct|relay` replaces the saved mode.
 - Without flags and without a terminal, a Verifier account's output also prints the current `mpas adapter start` command.
 
@@ -326,6 +331,7 @@ mpas config validate <name> [--config-dir <dir>] [--credential-dir <dir>] [--bri
 - The key file is mode `0600`, its DID matches `account.json`, and it loads under the runtime's key rules, as in §9.1.
 - The signer config's `agent` and `coordination.url` match the account.
 - Each bridge config's `agent`, `coordination.url`, and `actionEndpoint` match the account, including `actionEndpoint.verifierDid` equal to the account's Verifier DID, it has no `adapter`, and its plugin copy matches the `artifactDid` recorded when the application was installed (§9.5).
+- Each CLI Proposer installation (§9.7) passes the same offline plugin, snapshot, binding and effective route checks as a call. Include `proposer/<name>/install.json` when selecting by name.
 - Each Verifier deployment config in `config/`, and each draft in `config/drafts/`, gets the existing schema, signer-key, and credential checks. Placeholder values in a draft are reported by field. When a draft passes, the output prints the command that moves it into `config/`.
 
 The existing command keeps its meaning wherever it could have one. `mpas config validate` takes the original path, unchanged, when `--config-dir`, `--credential-dir`, or `--bridge-dir` is given, when `$MPAS_CONFIG_DIR` or `$MPAS_CREDENTIAL_DIR` is set, or when the selected home has no `account.json`. Otherwise it checks the account. There, `<app>` matches a file named `<app>-adapter-config.json` or `<app>-mcp-bridge-config.json`, a deployment config's file name, or its `name` field, so the names the original command accepted still select the same config. A `<app>` that matches nothing exits nonzero; it never passes by checking nothing.
@@ -400,14 +406,16 @@ One invocation adds one application, from the URL of its folder. A Maintainer in
 
 The URL names one application's folder. The publisher hosts that folder wherever they choose: `mpas-applications` is one home for bridges, and a publisher's own repository is another. The CLI does not read a registry and does not default to any repository. Users find the URL elsewhere. Today that is the `source` field of an entry in this repository's `application-registry/`. Later it may be an on-chain registry or a third-party directory. Because the CLI bundles no application data, adding or updating an application never needs a CLI release.
 
-The folder has a fixed layout. Every application in `mpas-applications` already follows it:
+The folder layout is shared with §9.7. Require only the files needed by the selected client and role.
 
 | File | Needed by | Use |
 |---|---|---|
 | `plugin.json` | Proposer and Verifier | The plugin. Its `artifactDid` is computed and printed before anything is written. |
 | `adapter-config.example.json` | Verifier | The deployment config template for the draft. |
-| `bridge/package.json` | Proposer | `name` and `version`: the npm package and exact version the harness entry launches. |
-| `README.md` | Both | Linked in the output for setup the CLI does not do, such as credentials or OAuth. Not downloaded. |
+| `bridge/package.json` | MCP harness Proposer | `name` and `version`: the npm package and exact version the harness entry launches. |
+| `build-artifacts/tools-list.snapshot.json` | CLI Proposer | Full captured MCP tool definitions and surface hash. |
+| `build-artifacts/metadata.json` | CLI Proposer | Captured upstream command and arguments used to derive the generator's binding. |
+| `README.md` | All | Linked in the output for setup the CLI does not do, such as credentials or OAuth. Not downloaded. |
 
 URL forms:
 
@@ -505,7 +513,7 @@ After a successful write, print the README link, the `mpas signer add` commands 
 
 The registry in this repository stays a directory for people. An entry gives the folder URL in an optional `source` field, documented in `application-registry/README.md`, which replaces the earlier `install` field. A registry change needs no CLI release, since the CLI never reads it.
 
-`mpas mcp add` needs these from an application's folder: a README that explains the upstream setup, a deployment config template for Verifiers, and a bridge published on npm for Proposers. Each template has a `proposers` group and an `approvers` or `maintainers` group, so `mpas signer add` works without options. As of 2026-10-10, GitHub, Netlify, Railway, and Upstash in `mpas-applications` have a README and a template, and no application has a published bridge. Verifier installs can work for those four once this section is implemented. Proposer installs wait for a published bridge.
+`mpas mcp add` needs these from an application's folder: a README that explains the upstream setup, a deployment config template for Verifiers, and a bridge published on npm for Proposers. Each template has a `proposers` group and an `approvers` or `maintainers` group, so `mpas signer add` works without options. As of 2026-10-10, GitHub, Netlify, Railway, and Upstash in `mpas-applications` have a README and a template, and no application has a published bridge. Verifier installs can work for those four once this section is implemented. MCP harness Proposer installs wait for a published bridge. CLI-only installs have the separate gate in §9.7.
 
 Release gate: the README and guides present `mpas mcp add` as the main setup path only after one real application has all three, and a test against the packed `@oma3/mpas-cli` has installed it end to end from its URL. That test runs `mpas init` and `mpas mcp add` for each role, starts the generated bridge and signer entries exactly as a harness would, completes an MCP `tools/list` on each, and starts the Credential Adapter with the printed command. Until then, the docs present `mpas mcp add` beside the manual steps, not in place of them.
 
@@ -546,6 +554,73 @@ Acceptance criteria:
 - `mpas signer add --maintainer <did> --group <missing>` exits nonzero and changes nothing. `mpas signer remove --app <fixture> <did>` removes the DID from every group and from `signerKeys`.
 - `mpas signer add` on an account without the Verifier role exits nonzero.
 
+### 9.7 `mpas proposer add`
+
+```text
+mpas proposer add <url> --skills-dir <dir> [--name <name>] [--routes <file>] [--replace-config]
+```
+
+This entry point uses the §9.5 installer for CLI access to upstream MCP tools.
+Require an initialized Proposer role, even on a multi-role account. Select that
+role implicitly. Reuse the source URL, local name, plugin verification, download,
+home locking, transaction and error handling rules. Accept no harness, role,
+deployment or credential options. Do not prompt, register a server, invoke
+npm, write a bridge config or fetch a bridge package.
+
+Require the source URL and `--skills-dir <dir>` on every invocation. The
+operator supplies the parent directory the agent scans for skills. A missing
+URL, missing flag or empty directory argument is a usage error before any
+download or write. For a missing flag or directory argument, print
+`mpas proposer add requires --skills-dir <dir>.`
+
+Check the requested path for symlinks under §11 before downloading
+application files or making changes. Every successful `add` installs or
+reuses the current CLI's `SKILL.md` at the supplied location, including
+when adding a second application. No confirmation or extra flag is needed.
+
+Repeating the same source URL and name without `--routes` or
+`--replace-config` refreshes only the skill in the requested directory.
+Apply the §11 logging and reporting rules. Skip application downloads and
+leave the plugin, snapshot, routes and tasks unchanged. For a new
+installation or explicit application replacement, follow these steps.
+
+1. Read the plugin, snapshot and discovery metadata together from the chosen
+   folder. Resolve a mutable GitHub ref once for all downloads. For other hosts
+   use a single release folder. Record the requested source, resolved file URLs
+   and content digests. Prefer an immutable publisher URL. Matching files
+   alone cannot establish publisher trust or the provenance of an image pin.
+2. Require the MCP execution profile and format in the
+   [Proposer CLI spec](../proposer-cli-mcp/spec.md#2-commands). Validate the
+   [snapshot and metadata](../bridge-generator/spec.md#32-tools-listsnapshotjson).
+   Recompute `computeToolSurfaceHash(snapshot.tools)`, compare with
+   `snapshot.toolSurface` and `plugin.toolSurface.hash`, and require the same
+   unique name set as `plugin.toolSurface.toolNames`. Reject missing or
+   malformed inputs and a discovery protocol version inconsistent with the
+   plugin. Derive `upstreamDigest` with the SDK's
+   `upstreamDigestFromArgs(metadata.upstreamCommand.slice(1))`. Reject
+   ambiguous pins. Omit the digest if none is explicit. Never run the command
+   or resolve a floating tag. No compiled bridge or extra catalog is required.
+3. Require the account's Coordination URL and validate the
+   [effective destinations](../proposer-cli-mcp/spec.md#22-selecting-a-credential-adapter).
+   Record an explicit override only when supplied. Require one unambiguous
+   CLI installation per application dID. Keep CLI names separate from bridge
+   names so both clients can use the same application. Replacement requires
+   an existing CLI record with the same name, source and application dID.
+   Preserve bridge records, task state and older referenced plugin files.
+4. Commit the artifact-named plugin copy, verified snapshot, local install
+   record and shared skill update (§11) together. Record installation time,
+   application and plugin identities, local file paths, derived
+   `upstreamBinding` and route settings. Validate persisted files against
+   the record on use. Fail closed on a partial update or mismatch. Keep the
+   CLI store and its SQLite side files private to the account.
+5. Print the source, application and plugin dIDs, effective routes, README
+   link, skill report (§11) and prime directive. Explain how to inspect
+   tools with `mpas proposer help <application-did>`.
+
+Qualify the packed CLI with a real application folder without an installed
+bridge or harness, including a real MCP call through a separate adapter.
+The [Proposer CLI plan](../proposer-cli-mcp/plan.md) owns this gate.
+
 ## 10. Harness Registration
 
 An MCP server entry in a harness is a record that tells the agent which program to start. Maintainer `init` and Maintainer `mpas mcp add` write the signer entry. Proposer `mpas mcp add` writes one application-bridge entry. Neither command replaces servers it did not create. Verifier `mpas mcp add` does not write a harness entry. It writes the adapter deployment config for that upstream MCP server.
@@ -577,6 +652,71 @@ Each agent has one MPAS role. Existing entries are read structurally from each h
 An unknown harness name, a missing harness CLI, or a requested write that cannot be completed exits nonzero after any identity, service URL, or application config already saved. The error includes the server name, command, and absolute arguments.
 
 ## 11. Instruction Text and Skills
+
+### CLI Proposer skill
+
+The CLI skill is one file. Each `mpas proposer add` uses the running CLI's
+bundled `SKILL.md` and the target `<dir>/mpas-proposer-cli/SKILL.md` selected
+by `--skills-dir`. The same skill serves all CLI applications. Each harness
+can have its own copy. Inspect and update only the requested skills directory.
+There is no implicit home copy. Create missing directories with owner-only
+permissions and preserve existing directory permissions.
+
+- If `SKILL.md` is absent, install it, even if a previous copy was deleted.
+- If its bytes match the bundled file, leave it untouched. Create no backup.
+- If the file differs, preserve it in the same directory as `SKILL-old.md`
+  before installing the current file. If that name is taken, try
+  `SKILL-old-2.md`, `SKILL-old-3.md` and so on, using the first free name.
+  Apply this rule to any regular file, including local edits and unrelated
+  content. Never overwrite an existing backup or remove any other files.
+
+Refuse symlinks in the target path, at `SKILL.md` or at a backup name
+being considered. Never follow them, even with `--replace-config`.
+Identify the link, exit nonzero without changes and tell the agent to check
+the harness's skills directory and choose a path without symlinks.
+
+Stage the new file beside the target. For a replacement, secure the old
+bytes under the unused backup name without clobbering an existing file,
+then atomically replace `SKILL.md`. Keep the active name present throughout.
+If saving the backup fails, leave the original active. Include the skill
+update in §7.5 rollback and recovery. Never replace the whole directory.
+
+#### Skill installation history
+
+After a successful skill change, append one UTF-8 JSON line to
+`<home>/proposer/skills.jsonl` while holding the home lock. Record the UTC
+timestamp, action, absolute path to `SKILL.md` and running CLI version.
+For an update, include the actual backup filename in the same directory.
+
+```jsonl
+{"timestamp":"2026-12-18T17:00:00Z","action":"installed","path":"/home/agent/.claude/skills/mpas-proposer-cli/SKILL.md","version":"1.2.0"}
+{"timestamp":"2026-12-18T18:00:00Z","action":"updated","path":"/home/agent/.claude/skills/mpas-proposer-cli/SKILL.md","version":"1.3.0","backup":"SKILL-old.md"}
+```
+
+Use `installed` whenever the file was absent and `updated` whenever it was
+replaced. Identical files, refusals and rolled-back updates leave the log
+untouched. The installer never reads the log or follows paths from it.
+Never deduplicate, rewrite or prune entries.
+
+Append only after the §7.5 update commits. Never follow a symlink to write
+the log. If a link prevents the append or the write fails, warn on stderr
+with the log path. Keep the successful installation and its normal report.
+
+#### Skill installation report
+
+After every successful `add`, including a skill-only refresh, print the
+absolute path to the active skill. Use `Installed` for a new file and
+`Reused` for identical bytes. For a replacement, print all three lines
+below with the actual backup name and active path. Only `SKILL.md` supplies
+the installed instructions.
+
+```text
+Previous SKILL.md saved as SKILL-old.md.
+Updated mpas-proposer-cli at <dir>/mpas-proposer-cli/SKILL.md
+Previous instructions are no longer active.
+```
+
+### MCP harness skills
 
 After a successful Proposer `mpas mcp add`, print a fenced block containing only that role's existing prime directive from `integrations/skills/mpas-proposer/SKILL.md`. Name the instruction file for the harness that was just selected. Proposer `init` does not select a harness, so it prints no preamble.
 
