@@ -73,7 +73,7 @@ describe("runGenerate", () => {
     expect(bridgePackage.license).toBe("Apache-2.0");
     expect(bridgePackage.scripts.build).toContain("copyFileSync('src/tools.json', 'dist/tools.json')");
     const sdkVersion = bridgePackage.dependencies["@oma3/mpas"];
-    expect(sdkVersion).toBe("0.1.0-alpha.16");
+    expect(sdkVersion).toBe("0.1.0-alpha.17");
     expect(await readFile(join(appDir, "bridge", "README.md"), "utf8")).toContain(sdkVersion);
     expect(bridgePackage.dependencies["@modelcontextprotocol/server"]).toBe("2.0.0");
     expect(bridgePackage.dependencies["@modelcontextprotocol/sdk"]).toBeUndefined();

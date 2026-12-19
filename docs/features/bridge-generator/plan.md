@@ -328,11 +328,10 @@ local SDK. When changing the dependency or plugin format, run
 `npm run test:generated` in the built generator. The SDK release check also
 accepts a tarball so maintainers can test the next release before publication.
 
-On 2026-12-18, the clean installation check passed with published
-`@oma3/mpas@0.1.0-alpha.16` and separately with the locally packed SDK.
-Both bridges loaded the generated version 2 plugin and listed the three
-fixture tools. The version 1 control from upstream main also loaded with
-published alpha.16. All 88 generator tests passed on Node 22.23.2.
+On 2026-12-18, all 88 generator tests passed on Node 22.23.2. A fresh
+generated bridge installed the published `@oma3/mpas@0.1.0-alpha.17`
+pin, loaded the generated version 2 plugin and listed all three fixture
+tools. Existing bridges retain their own dependency pins until updated.
 
 Generated bridges depend on `@oma3/mpas` for all MPAS protocol operations. The SDK provides:
 

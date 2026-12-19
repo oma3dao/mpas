@@ -74,12 +74,12 @@ describe("CoordinationStore", () => {
       sender: conflictingPackage.actionEnvelope.proposer.did,
       recipients: [adapterDid],
       payload: { version: "1", type: "ActionRequest", actionPackage: conflictingPackage },
-    }), adapterDid).created).toBe(true);
+    })).created).toBe(true);
     expect(() => store.beginRelayedAction(buildDeliveryEnvelope({
       sender: request.actionPackage.actionEnvelope.proposer.did,
       recipients: [adapterDid],
       payload: { version: "1", type: "ActionRequest", actionPackage: request.actionPackage },
-    }), adapterDid)).toThrowError(MpasServiceError);
+    }))).toThrowError(MpasServiceError);
   });
 
   it("tracks approvals, ignores duplicate signer counts, and assembles a completed action package", async () => {

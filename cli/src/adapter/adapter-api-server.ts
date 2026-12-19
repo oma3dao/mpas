@@ -1,3 +1,5 @@
+import { AUTH_DISABLED, AUTH_FAILED, resolveAuthOptions, authenticateRequest, claimNonce,
+  replySignatureInvalid, replyPermissionDenied, type HttpAuthOptions } from "../core/http-auth.js";
 import Fastify, { type FastifyInstance, type FastifyReply, type RouteHandlerMethod } from "fastify";
 import type { JWK } from "jose";
 import { KeyManager, validateSignerIdentity, type MpasJwsSigner, parseActionRequest, parseActionRequestEnvelope, upstreamBindingMatches, upstreamDigestFromArgs, computeToolSurfaceHash, strictJsonParse, validateMcpPayloadStructure, computeIdempotencyFingerprint } from "@oma3/mpas";
@@ -33,6 +35,9 @@ import { prepareMcpHttp } from "./dispatch/mcp-http.js";
 import { prepareMcpStdio, type DispatchPrepareResult, type McpDispatchResult } from "./dispatch/mcp-stdio.js";
 
 export interface HttpEndpointOptions {
+  auth?: HttpAuthOptions;
+  /** Only the in-process worker can supply a verified relay delivery. */
+  isRelayDelivery?: () => boolean;
   configsByApplicationDid: Map<Did, LoadedDeploymentConfig>;
   credentialProvider: FileCredentialProvider;
   adapterDid: Did;
@@ -82,6 +87,8 @@ export function createAdapterApiServer(options: HttpEndpointOptions): FastifyIns
   if (adapterSigner.did !== options.adapterDid) throw new Error("Adapter signer does not match adapter DID.");
   options = { ...options, adapterSigner, adapterSigningKey: undefined };
   const app = Fastify({ logger: false });
+  const auth = resolveAuthOptions(options.auth);
+  const rawBodies = new WeakMap<object,Buffer>();
   const ledger = options.ledger ?? new DispatchLedger();
   const maxEnvelopeValidityMs = options.maxEnvelopeValidityMs ?? DEFAULT_MAX_ENVELOPE_VALIDITY_MS;
   const fixedNow = options.now;
@@ -132,9 +139,10 @@ export function createAdapterApiServer(options: HttpEndpointOptions): FastifyIns
   // Accept the canonical MPAS media type as well as application/json (profile MAY).
   // Both use strict parsing: duplicate JSON member names are malformed per MPAS
   // Core §5.1.2 and must be rejected before hashing (JSON.parse is last-write-wins).
-  const strictBodyParser = (_request: unknown, body: string | Buffer, done: (error: Error | null, value?: unknown) => void) => {
+  const strictBodyParser = (_request: object, body: string | Buffer, done: (error: Error | null, value?: unknown) => void) => {
     try {
       const text = typeof body === "string" ? body : body.toString("utf8");
+      rawBodies.set(_request,Buffer.from(text));
       done(null, text === "" ? undefined : strictJsonParse(text));
     } catch (error) {
       const wrapped = error instanceof Error ? error : new Error(String(error));
@@ -171,6 +179,8 @@ export function createAdapterApiServer(options: HttpEndpointOptions): FastifyIns
   const actionHandler: RouteHandlerMethod = async (request, reply) => {
     const endpoint = request.routeOptions.url;
     // The submission body is an ActionRequest wrapping the Action Package.
+    const authenticated = options.isRelayDelivery?.() ? AUTH_DISABLED : await authenticateRequest(request,reply,rawBodies,auth);
+    if (authenticated === AUTH_FAILED) return reply;
     const actionRequest = unwrapActionRequest(request.body, options.adapterDid);
     const actionPackage = actionRequest.actionPackage;
 
@@ -183,6 +193,19 @@ export function createAdapterApiServer(options: HttpEndpointOptions): FastifyIns
 
     const pkg = parseResult.actionPackage;
     const envelopeHash = computeJsonHash(pkg.actionEnvelope);
+    if (authenticated !== AUTH_DISABLED) {
+      if (authenticated.did !== pkg.actionEnvelope.proposer.did) return replyPermissionDenied(reply);
+      const payloadHash = computeJsonHash(pkg.executionPayload);
+      const bound = pkg.approvalBundle.actionEnvelopeHash;
+      if (payloadHash.alg !== pkg.actionEnvelope.executionPayloadHash.alg || payloadHash.value !== pkg.actionEnvelope.executionPayloadHash.value ||
+          envelopeHash.alg !== bound.alg || envelopeHash.value !== bound.value) {
+        return mpasHttpError(reply,400,"artifact_hash_mismatch","Action Package hash mismatch.");
+      }
+      if (Date.parse(pkg.actionEnvelope.expiresAt) <= (fixedNow ?? Date.now())) {
+        return mpasHttpError(reply,400,"artifact_malformed","Action has expired.");
+      }
+      if (!await claimNonce(auth.nonceStore,authenticated)) return replySignatureInvalid(reply);
+    }
     const actionId = pkg.actionEnvelope.actionId.value;
 
     trace.emit("incoming_action", {
@@ -874,9 +897,10 @@ function unwrapActionRequest(body: unknown, adapterDid: Did): import("@oma3/mpas
   try {
     if (isRecord(body) && body.type === "DeliveryEnvelope") {
       const envelope = parseActionRequestEnvelope(body);
-      if (!envelope.recipients.includes(adapterDid)) {
-        throw new Error("This Verifier DID is not an envelope recipient.");
+      if (envelope.recipients.length !== 1 || envelope.recipients[0] !== adapterDid) {
+        throw new Error("This Verifier must be the only Action recipient.");
       }
+      if (envelope.expiresAt && Date.parse(envelope.expiresAt) <= Date.now()) throw new Error("Delivery envelope has expired.");
       if (envelope.sender !== envelope.payload.actionPackage.actionEnvelope.proposer.did) {
         throw new Error("DeliveryEnvelope.sender does not match ActionEnvelope.proposer.did.");
       }

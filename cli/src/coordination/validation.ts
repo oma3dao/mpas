@@ -1,5 +1,4 @@
 import {
-  hasDeliveryEnvelopeRecipient,
   isDeliveryEnvelopeExpired,
   parseActionRequestEnvelope,
   parseActionResponseEnvelope,
@@ -21,15 +20,15 @@ import type {
   CoordinationPollRequest,
 } from "./types.js";
 
-export function validateRelayedActionRequest(value: unknown, verifierDid: Did): DeliveryEnvelope<ActionRequest> {
+export function validateRelayedActionRequest(value: unknown): DeliveryEnvelope<ActionRequest> {
   try {
     const envelope = parseActionRequestEnvelope(value);
     const proposerDid = envelope.payload.actionPackage.actionEnvelope?.proposer?.did;
     if (envelope.sender !== proposerDid) {
       throw new RoutingValidationError("DeliveryEnvelope.sender must equal ActionEnvelope.proposer.did.", "$.sender");
     }
-    if (!hasDeliveryEnvelopeRecipient(envelope, verifierDid)) {
-      throw new RoutingValidationError("Configured Verifier DID must occur in DeliveryEnvelope.recipients.", "$.recipients");
+    if (envelope.recipients.length !== 1) {
+      throw new RoutingValidationError("Action delivery requires exactly one Verifier DID.", "$.recipients");
     }
     if (isDeliveryEnvelopeExpired(envelope)) {
       throw new RoutingValidationError("DeliveryEnvelope.expiresAt must be in the future at submission.", "$.expiresAt");

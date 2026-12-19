@@ -22,13 +22,13 @@ afterEach(async () => {
 });
 
 describe("co-located Action Relay and Coordination Service", () => {
-  it("relays a multi-recipient Action to the configured Verifier and returns its unchanged response", async () => {
+  it("relays only to the addressed Verifier and returns its unchanged response", async () => {
     const pkg = await actionPackage();
     const proposer = pkg.actionEnvelope.proposer.did;
     const request = actionRequest(pkg);
     const envelope = buildDeliveryEnvelope({
       sender: proposer,
-      recipients: [verifier, observer],
+      recipients: [verifier],
       payload: request,
     });
     const store = new CoordinationStore({ now: FIXTURE_NOW });
@@ -39,7 +39,7 @@ describe("co-located Action Relay and Coordination Service", () => {
     const verifierPoll = await relayPoll(app, verifier);
     const observerPoll = await relayPoll(app, observer);
     expect(verifierPoll.json().deliveries).toEqual([envelope]);
-    expect(observerPoll.json().deliveries).toEqual([envelope]);
+    expect(observerPoll.json().deliveries).toEqual([]);
 
     const response: ActionResponse = {
       version: "1",
@@ -49,7 +49,7 @@ describe("co-located Action Relay and Coordination Service", () => {
       result: "executed",
       createdAt: "2026-08-26T12:00:00.000Z",
     };
-    const responseEnvelope = buildDeliveryEnvelope({ sender: verifier, recipients: [proposer], payload: response });
+    const responseEnvelope = buildDeliveryEnvelope({ sender: verifier, recipients: [proposer, observer], payload: response });
     const wrongAlgorithm = await app.inject({
       method: "POST",
       url: "/mpas/v1/relay/delivery",
@@ -72,11 +72,29 @@ describe("co-located Action Relay and Coordination Service", () => {
     expect(actionResult.statusCode).toBe(200);
     expect(actionResult.json()).toEqual(response);
     expect((await relayPoll(app, proposer)).json().deliveries).toContainEqual(responseEnvelope);
+    expect((await relayPoll(app, observer)).json().deliveries).toEqual([responseEnvelope]);
     expect((await poll(app, proposer)).json().deliveries).toBeUndefined();
     expect(store.routingAudit()).toMatchObject([
-      { purpose: "initialAction", recipients: [verifier, observer], designatedVerifierDid: verifier },
-      { purpose: "actionResponse", recipients: [proposer], designatedVerifierDid: verifier },
+      { purpose: "initialAction", recipients: [verifier], verifierDid: verifier },
+      { purpose: "actionResponse", recipients: [proposer, observer], verifierDid: verifier },
     ]);
+  });
+
+  it("rejects invalid Action addresses before mutation and never substitutes a destination", async () => {
+    const store = new CoordinationStore({ now: FIXTURE_NOW });
+    const app = createApp(store, 15);
+    const pkg = await actionPackage();
+    const envelope = buildDeliveryEnvelope({ sender: pkg.actionEnvelope.proposer.did, recipients: [unknown], payload: actionRequest(pkg) });
+    const post = (recipients: Did[]) => app.inject({ method: "POST", url: "/mpas/v1/verifier/action", payload: { ...envelope, recipients } });
+    for (const recipients of [[], [verifier, verifier], [verifier, observer]]) {
+      expect((await post(recipients)).statusCode).toBe(400);
+    }
+    expect(store.routingAudit()).toEqual([]);
+    expect((await post([unknown])).statusCode).toBe(503);
+    expect((await relayPoll(app, unknown)).json().deliveries).toEqual([envelope]);
+    expect((await relayPoll(app, verifier)).json().deliveries).toEqual([]);
+    expect((await post([verifier])).statusCode).toBe(409);
+    expect(store.routingAudit()).toHaveLength(1);
   });
 
   it("keeps a requirements response relay-only until the client explicitly creates a workflow", async () => {
@@ -172,7 +190,7 @@ describe("co-located Action Relay and Coordination Service", () => {
     });
 
     expect(bare.statusCode).toBe(400);
-    expect(unauthorized.statusCode).toBe(403);
+    expect(unauthorized.statusCode).toBe(400);
     expect(wrongPayload.statusCode).toBe(400);
   });
 
@@ -380,7 +398,7 @@ describe("co-located Action Relay and Coordination Service", () => {
     const conflict = await app.inject({
       method: "POST",
       url: "/mpas/v1/verifier/action",
-      payload: { ...envelope, recipients: [verifier, observer] },
+      payload: { ...envelope, recipients: [observer] },
     });
     expect(conflict.statusCode).toBe(409);
     expect(conflict.json().error.code).toBe("idempotency_conflict");
@@ -429,7 +447,7 @@ describe("co-located Action Relay and Coordination Service", () => {
         sender: pkg.actionEnvelope.proposer.did,
         recipients: [verifier],
         payload: { version: "1", type: "ActionRequest", actionPackage: pkg },
-      }), verifier);
+      }));
     }
 
     const first = store.pollDeliveries(verifier);
@@ -447,7 +465,7 @@ describe("co-located Action Relay and Coordination Service", () => {
 function createApp(store?: CoordinationStore, relayResponseWaitMs?: number) {
   const app = createCoordinationApiServer({
     store: store ?? new CoordinationStore({ now: FIXTURE_NOW }),
-    designatedVerifierDid: verifier,
+    relayEnabled: true,
     authorizedRecipientDids: [observer],
     notificationOrigin: "https://coordination.example.com",
     ...(relayResponseWaitMs !== undefined ? { relayResponseWaitMs } : {}),

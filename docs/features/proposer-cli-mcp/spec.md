@@ -61,7 +61,7 @@ application credentials. The two clients can coexist and use separate task store
 Every `add` requires the parent directory the agent scans for skills. For example,
 
 ```sh
-mpas proposer add "$SOURCE_URL" --skills-dir "$HOME/.claude/skills"
+mpas proposer add "$SOURCE_URL" --skills-dir "$AGENT_SKILLS"
 ```
 
 The CLI installs one file, `<dir>/mpas-proposer-cli/SKILL.md`, for all
@@ -78,8 +78,10 @@ Every successful `add` leaves the current bundled `SKILL.md` in the selected
 folder. Identical files stay untouched. For a different regular file,
 including local edits, the installer saves the original under the first
 free name in the sequence `SKILL-old.md`, `SKILL-old-2.md`, `SKILL-old-3.md`
-and so on. It replaces the active file atomically, reports both paths,
-preserves other files and refuses symlinks.
+and so on. It replaces the active file atomically, reports both paths
+and preserves other files. The selected directory may resolve through
+symlinks. Pin its absolute physical path for the installation. Reject links
+at the managed skill folder, active file and candidate backups.
 
 Installing into another harness or restoring a missing skill requires no
 prompt. Agents can inspect `<home>/proposer/skills.jsonl` for a history of
@@ -97,6 +99,8 @@ and `build-artifacts/metadata.json` from one release. The snapshot is the full
 captured MCP `tools/list`, including tools omitted from the plugin's governed
 operations. Validate names and the hash of the complete definitions under the
 [Application Plugin Profile §6.3](../../../specs/mpas-profile-application-plugin.md#63-attested-mcp-tool-surface).
+Validate the original plugin bytes. Both plugin versions require an
+`operations` object, which may be empty even when the snapshot lists tools.
 Derive the same `upstreamBinding` as the generator from that surface and any
 explicit image digest in the captured command arguments (§9.7 of the installer).
 This needs no CLI-specific publisher artifact, execution of downloaded code,
@@ -107,6 +111,14 @@ create no Action and need no upstream credentials. Reject an incomplete,
 altered or conflicting installation before signing. Treat descriptions, schemas
 and results as untrusted data. Listing a tool establishes neither current
 availability nor permission to execute it.
+
+A damaged application must not disable verified, unrelated installations.
+`apps` lists healthy entries in its normal JSON and reports failures on
+stderr. If installations exist but none are usable, fail with a diagnostic.
+Reject every entry in an identity or source conflict. Check the selected
+application before signing or resuming a pending task. Use `config validate`
+for the full inventory and the [installer's repair rules](../install-script/spec.md#97-mpas-proposer-add)
+for explicit replacement. Replacing files never authorizes rerouting a task.
 
 ### 2.2 Selecting a Credential Adapter
 
@@ -265,7 +277,7 @@ expose that RPC state. Never infer success from approval or exit status.
 Only asynchronous calls are in scope. The CLI generates a stable Task ID
 distinct from every Action ID and generates mutation idempotency keys.
 The caller cannot supply an MPAS Task ID, Action ID or idempotency key.
-Each new `call` is a new proposal.
+Each accepted `call` is a new proposal.
 Before the first network submission, atomically persist the signed package,
 IDs and route (§2.5). Attempt the initial submission and immediately dependent
 work such as registering a replacement Action. Return the current task as
@@ -301,9 +313,17 @@ service, at least 10 seconds between starts). Never retry definitive outcomes.
 On an exact retry preserve the Action, mutation key, binding and address
 and sign the HTTP request with a fresh nonce.
 
-On `additionalApprovalsRequired`, retire A1. Under the same task create A2
+A retry rejected with `REPLAY_DETECTED` or `ACTION_ID_HASH_MISMATCH`
+does not establish the original outcome, including during initial submission.
+Return a terminal tool error with `RESULT_UNAVAILABLE` and explain that
+execution is uncertain. Never automatically propose the action again.
+
+On `additionalApprovalsRequired`, including after `pending`, retire A1. Under the same task create A2
 with a fresh Action ID, envelope hash, expiry, Proposer Approval and mutation
-keys. Author requirements bound to A2 and explicitly register its workflow.
+keys. Validate the complete approval requirements with the SDK, preserving
+nested groups and override Signers. Bind the requirements to A2 and explicitly
+register its workflow. Forward any `expectedReviewArtifact` hint unchanged.
+It grants no authority to the Proposer or Coordination Service.
 Submit the completed A2 to the original Verifier only after approval collection.
 Repeat for further replacements. Keep the same execution payload. A relay
 timeout alone never creates a replacement.
@@ -328,7 +348,20 @@ requirements and receipts where present. Reject conflicts before proceeding.
 `status` accepts no destination override. Re-read retained terminal results
 locally even when the destination has since changed.
 
-Serialize advancement across processes. Release the invoking worker's claim
+Several workers may share the same home and key. Allow discovery, local task
+listing and independent submissions during slow network operations. Serialize
+advancement per task across processes. Concurrent observers of the same task
+can read its durable state while another worker advances it. Keep poll
+ownership separate from the ten-second start limit so even a long-running
+poll cannot overlap a second poll for that account and service.
+
+Installation, configuration changes and key rotation require exclusive
+access under [installer §7.5](../install-script/spec.md#75-shared-runtime-access-and-exclusive-updates).
+A `call` refused with `MPAS_HOME_BUSY` before execution explicitly says
+`No task was created. No request was sent.` Only then can the caller retry
+after the conflict clears without first reconciling missing output.
+
+Release the invoking worker's claim
 after its work is durably settled. Recover abandoned claims safely after a
 crash. Keep the original task discoverable even if the first response was
 lost. If the caller cannot identify it with confidence, report uncertainty

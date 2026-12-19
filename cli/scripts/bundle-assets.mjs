@@ -14,6 +14,8 @@ export const BUNDLED_SKILLS = ["mpas-proposer", "mpas-maintainer"];
 export async function bundleAssets({ repoRoot, outDir }) {
   await rm(outDir, { recursive: true, force: true });
 
+  const cliSkill = join("mpas-proposer-cli", "SKILL.md");
+  await cp(join(repoRoot, "integrations", "skills", cliSkill), join(outDir, "skills", cliSkill));
   for (const skill of BUNDLED_SKILLS) {
     await cp(join(repoRoot, "integrations", "skills", skill), join(outDir, "skills", skill), { recursive: true });
   }

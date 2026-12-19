@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { FastifyInstance } from "fastify";
 import { CompactSign, compactVerify, importJWK, type JWK } from "jose";
-import { buildDeliveryEnvelope, computeToolSurfaceHash, type ActionPackage } from "@oma3/mpas";
+import { KeyManager, signMpasRfc9421, buildDeliveryEnvelope, computeToolSurfaceHash, type ActionPackage } from "@oma3/mpas";
 import { computeArtifactDid, loadDeploymentConfigs, type LoadedDeploymentConfig } from "../../src/adapter/config-loader.js";
 import { FileCredentialProvider } from "../../src/adapter/credential-provider.js";
 import {
@@ -81,7 +81,7 @@ async function makeApp(
   configDir?: string,
   ledger?: DispatchLedger,
   configure?: (entry: LoadedDeploymentConfig) => void,
-  extra: Partial<Pick<HttpEndpointOptions, "joinWaitMs" | "maxEnvelopeValidityMs">> = {},
+  extra: Partial<Pick<HttpEndpointOptions, "auth" | "joinWaitMs" | "maxEnvelopeValidityMs">> = {},
 ) {
   // The shared configs dir holds the mirror and live-demo applications. They
   // have distinct applicationDids, so both route cleanly — no shadowing.
@@ -376,7 +376,7 @@ describe("HTTP endpoint", () => {
     expect(second.json()).toMatchObject({ result: "additionalApprovalsRequired" });
   });
 
-  it("accepts a canonical multi-recipient Action envelope when the configured Verifier DID is a recipient", async () => {
+  it("requires the configured Verifier as the sole recipient", async () => {
     const app = await makeApp();
     const actionPackage = await readJson<ActionPackage>(join(fixturesDir, "core", "insufficient-approvals.json"));
     const adapter = await readJson<KeyFixture>(join(fixturesDir, "test-keys", "adapter.json"));
@@ -386,6 +386,11 @@ describe("HTTP endpoint", () => {
       payload: { version: "1", type: "ActionRequest", idempotencyKey: "direct-1", actionPackage },
     });
 
+    for (const recipients of [[], [adapter.did, adapter.did], envelope.recipients]) {
+      const rejected = await app.inject({ method: "POST", url: "/mpas/v1/action", payload: { ...envelope, recipients } });
+      expect(rejected.statusCode).toBe(400);
+    }
+    envelope.recipients = [adapter.did];
     const response = await app.inject({ method: "POST", url: "/mpas/v1/action", payload: envelope });
     expect(response.statusCode).toBe(200);
     expect(response.json()).toMatchObject({ type: "ActionResponse", result: "additionalApprovalsRequired" });
@@ -835,4 +840,47 @@ describe("duplicate submissions of an executing Action (Core §6.9.2 rule 3)", (
       params: { requestId: expect.anything() },
     });
   });
+});
+
+it("R02 authenticates direct Actions and checks addressing and hashes before claiming a nonce", async () => {
+  const audience = "https://adapter.example";
+  const signer = await KeyManager.fromFile(join(fixturesDir, "test-keys/proposer.json"));
+  const recipient = (await readJson<KeyFixture>(join(fixturesDir, "test-keys/adapter.json"))).did;
+  const path = "/mpas/v1/verifier/action";
+  const app = await makeApp(undefined, undefined, undefined, {
+    auth: { enforcement: true, audiences: [audience] },
+  });
+  const pkg = await readJson<ActionPackage>(join(fixturesDir, "core/valid-no-approval-required.json"));
+  const body = buildDeliveryEnvelope({
+    sender: signer.did,
+    recipients: [recipient],
+    audience,
+    payload: { version: "1", type: "ActionRequest", actionPackage: pkg },
+  });
+  const send = async (input: unknown, change = false) => {
+    const payload = JSON.stringify(input);
+    const headers = await signMpasRfc9421({
+      method: "POST",
+      path,
+      signer,
+      body: Buffer.from(payload),
+      nonce: "fixed-test-nonce-12345",
+    });
+    return app.inject({
+      method: "POST",
+      url: path,
+      headers: { ...headers, "content-type": "application/mpas+json" },
+      payload: payload + (change ? " " : ""),
+    });
+  };
+  expect((await send(body, true)).statusCode).toBe(400);
+  expect((await send({ ...body, audience: "https://other.example" })).statusCode).toBe(401);
+  for (const recipients of [[], [recipient, recipient], [recipient, signer.did], [signer.did]]) {
+    expect((await send({ ...body, recipients })).statusCode).toBe(400);
+  }
+  const bad = structuredClone(body);
+  bad.payload.actionPackage.executionPayload = {};
+  expect((await send(bad)).statusCode).toBe(400);
+  expect((await send(body)).statusCode).toBe(200);
+  expect((await send(body)).statusCode).toBe(401);
 });

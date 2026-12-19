@@ -124,11 +124,28 @@ Credential material is not part of `init` or `config`. No command in this featur
 
 Printed commands that act on this account include `--home <home>` unless the home is `~/.mpas` and `$MPAS_HOME` is unset, so they target the same account in a new shell, for an agent, or under a different `$MPAS_HOME`. Commands meant for another participant, such as a Proposer's `mpas config --verifier-did` or a Verifier operator's `mpas signer remove`, never carry this home. Every argument in a printed command is shell-quoted when it contains spaces or shell-significant characters, so a printed command can be pasted as is. MCP harness entries are unaffected, since they pass arguments as a list without a shell.
 
-### 7.5 One command at a time, and multi-file updates
+### 7.5 Shared runtime access and exclusive updates
 
-Only one `mpas` command works on a home at a time. Every command in this feature takes `update.lock` in the home before reading or writing it, and removes it when done. A command that finds the lock held by a running process changes nothing and exits nonzero, saying another `mpas` command is updating the home. A lock left by a process that is no longer running is removed, and the interrupted update it may have left is then recovered. This also keeps two `mpas signer` commands from overwriting each other's change.
+Installer and account commands take `update.lock` exclusively before
+accessing the home. Installation, configuration changes, signing-key rotation
+and recovery cannot overlap a Proposer command using those settings. Recover
+an interrupted update under the lock before admitting runtime work. Ignore
+abandoned owners only after checking that their processes have stopped.
 
-A command that changes more than one file in the home (`init`, `config`, `key rotate`, `mcp add`, `proposer add`) first reads and parses every file it will rewrite. A malformed file stops the command before anything is written. It then writes each new file beside its target, keeps a copy of each file it replaces, records the set in `update-in-progress.json`, and commits with renames. The marker itself is always written to a temporary file and renamed into place, so it is never partly written. If the marker cannot be written, or cannot be updated to record a finished commit, the command undoes what it did. A marker that cannot be read stops every command with the paths of the kept copies, so the operator can restore them by hand. If a commit step fails, the command restores every file it already replaced and removes the files it created, so the key, `account.json`, and generated configs never describe different identities or URLs. If the process stops mid-commit, the next `mpas` command that opens the home rolls the interrupted update back, or finishes it when every rename already completed, and says which it did. Harness registration stays outside this procedure, as above.
+Proposer `apps`, application `help`, `call`, `tasks` and `status` can share a
+home. Hold `update.lock` briefly while registering a unique reader, release
+it before doing runtime work and remove only that reader's entry on exit.
+Plain `mpas proposer help` needs no account access. Concurrent readers may
+wait briefly to register. They must never wait for another reader's network
+operation. Serialize advancement of the same task and coordinate polls as
+specified in the [Proposer CLI contract](../proposer-cli-mcp/spec.md#25-local-state-and-recovery).
+
+Refuse conflicting access before starting the command. Exit nonzero with
+`MPAS_HOME_BUSY` and identify the conflict. For a refused `call` explicitly
+state `No task was created. No request was sent.` This assurance applies
+only to a refusal before command execution.
+
+A command that changes more than one file in the home (`init`, `config`, `key rotate`, `mcp add`, `proposer add`) first reads and parses every file it will rewrite. A malformed file stops the command before anything is written, except when §9.7 explicitly restores a damaged artifact using an intact install record. It then writes each new file beside its target, keeps a copy of each file it replaces, records the set in `update-in-progress.json`, and commits with renames. The marker itself is always written to a temporary file and renamed into place, so it is never partly written. If the marker cannot be written, or cannot be updated to record a finished commit, the command undoes what it did. A marker that cannot be read stops every command with the paths of the kept copies, so the operator can restore them by hand. If a commit step fails, the command restores every file it already replaced and removes the files it created, so the key, `account.json`, and generated configs never describe different identities or URLs. If the process stops mid-commit, the next `mpas` command that opens the home rolls the interrupted update back, or finishes it when every rename already completed, and says which it did. Harness registration stays outside this procedure, as above.
 
 ### 7.6 Managed layout
 
@@ -182,7 +199,8 @@ Under the MPAS home:
 | `workflows/proposer/tasks.db` | CLI Proposer | private task store, separate from `workflows/<app>.db` |
 | `proposer/skills.jsonl` | CLI Proposer | append-only history of skill installations and updates (§11) |
 | `update-in-progress.json` | All roles | present only while a multi-file update is being committed (§7.5) |
-| `update.lock` | All roles | present only while an `mpas` command is working on the home (§7.5) |
+| `update.lock` | All roles | exclusive account access or brief reader registration (§7.5) |
+| `update.reader.<pid>.<uuid>` | Proposer | shared runtime access, removed on exit or reclaimed by an exclusive command after process death (§7.5) |
 | `config/drafts/<app>-adapter-config.json` | Verifier | deployment config draft |
 | `config/<app>-adapter-config.json` | Verifier | live deployment config, moved in by the operator |
 | `skills/mpas-<role>/` | MCP harness Proposer and Maintainer | copy of the bundled harness skill |
@@ -573,7 +591,7 @@ URL, missing flag or empty directory argument is a usage error before any
 download or write. For a missing flag or directory argument, print
 `mpas proposer add requires --skills-dir <dir>.`
 
-Check the requested path for symlinks under §11 before downloading
+Resolve the requested directory and check managed paths under §11 before downloading
 application files or making changes. Every successful `add` installs or
 reuses the current CLI's `SKILL.md` at the supplied location, including
 when adding a second application. No confirmation or extra flag is needed.
@@ -616,6 +634,16 @@ installation or explicit application replacement, follow these steps.
 5. Print the source, application and plugin dIDs, effective routes, README
    link, skill report (§11) and prime directive. Explain how to inspect
    tools with `mpas proposer help <application-did>`.
+
+Check each CLI installation independently. Report the failing file and
+check. Ambiguous application identities or sources disqualify all conflicting
+entries. A named validation checks only that application's results. Whole-home
+validation reports all failures alongside successful checks. An explicit
+replacement may restore missing or damaged files when an intact record still
+establishes the name, source and application dID. Only restore the recorded
+bytes at an existing plugin artifact path. Never overwrite an unrelated
+artifact, a conflicting record or a link. If the record itself cannot
+establish identity, tell the operator to restore it from a trusted backup.
 
 Qualify the packed CLI with a real application folder without an installed
 bridge or harness, including a real MCP call through a separate adapter.
@@ -670,10 +698,14 @@ permissions and preserve existing directory permissions.
   Apply this rule to any regular file, including local edits and unrelated
   content. Never overwrite an existing backup or remove any other files.
 
-Refuse symlinks in the target path, at `SKILL.md` or at a backup name
-being considered. Never follow them, even with `--replace-config`.
-Identify the link, exit nonzero without changes and tell the agent to check
-the harness's skills directory and choose a path without symlinks.
+The operator may select a directory reached through symlinks. Resolve its
+existing prefix once, append any missing directories and use the resulting
+absolute path for checks, writes, backup, recovery, reporting and history.
+A change to the operator's link during installation cannot redirect the update.
+Reject a dangling link. Below that root, refuse symlinks at
+`mpas-proposer-cli`, `SKILL.md` and any candidate backup, including with
+`--replace-config`. Identify the offending path, give a corrective step
+and exit nonzero without following the link or changing the installation.
 
 Stage the new file beside the target. For a replacement, secure the old
 bytes under the unused backup name without clobbering an existing file,

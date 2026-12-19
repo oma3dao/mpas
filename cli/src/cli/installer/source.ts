@@ -72,7 +72,7 @@ function parseJson<T>(bytes: Uint8Array, what: string): T {
 }
 
 /** Downloads one file from the folder, or reads the operator's local replacement for it. */
-async function sourceFile(ctx: InstallerContext, source: ApplicationSource, file: string, localFlag?: string): Promise<{ bytes: Uint8Array; from: string }> {
+export async function sourceFile(ctx: InstallerContext, source: ApplicationSource, file: string, localFlag?: string): Promise<{ bytes: Uint8Array; from: string }> {
   if (localFlag) return { bytes: new Uint8Array(await readFile(resolve(localFlag))), from: resolve(localFlag) };
   const from = source.fileUrl(file);
   try {

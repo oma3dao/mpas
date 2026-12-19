@@ -3,6 +3,7 @@
 import { existsSync, realpathSync } from "node:fs";
 import { chmod, copyFile, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { basename, dirname, join, parse, resolve } from "node:path";
+import { proposerUsage } from "./installer/proposer.js";
 import { pathToFileURL } from "node:url";
 import { resolveMpasHome } from "../core/account-paths.js";
 import { daemonStatus, defaultAdapterKeyPath, defaultConfigDir, defaultCredentialDir, defaultJournalPath, defaultVerifierRelayStatePath, startDaemon } from "../adapter/daemon.js";
@@ -71,7 +72,8 @@ interface ParsedOptions {
   verifierRelayUrl?: string;
   verifierRelayStatePath?: string;
   verifierPollIntervalMs?: number;
-  designatedVerifierDid?: Did;
+  relayEnabled?: boolean;
+  authorizedReviewerDids?: Did[];
   authorizedRecipientDids?: Did[];
   notificationOrigin?: string;
   url?: string;
@@ -121,6 +123,7 @@ export async function runCli(
   try {
     if (domain === "adapter" && command === "start") {
       const adapter = await startDaemon({
+        auth: coordinationAuthOptions(options),
         configDir: options.configDir,
         credentialDir: options.credentialDir,
         adapterKeyPath: options.adapterKeyPath,
@@ -152,6 +155,7 @@ export async function runCli(
         );
       }
       const daemon = await startDaemon({
+        auth: coordinationAuthOptions(options),
         configDir: options.configDir,
         credentialDir: options.credentialDir,
         adapterKeyPath: options.adapterKeyPath,
@@ -166,7 +170,8 @@ export async function runCli(
           port: options.coordinationPort,
           tracePath: options.tracePath,
           auth: coordinationAuthOptions(options),
-          designatedVerifierDid: options.designatedVerifierDid,
+          relayEnabled: options.relayEnabled,
+          authorizedReviewerDids: options.authorizedReviewerDids,
           authorizedRecipientDids: options.authorizedRecipientDids,
           notificationOrigin: options.notificationOrigin,
         });
@@ -191,7 +196,8 @@ export async function runCli(
         port: options.port,
         tracePath: options.tracePath,
         auth: coordinationAuthOptions(options),
-        designatedVerifierDid: options.designatedVerifierDid,
+        relayEnabled: options.relayEnabled,
+        authorizedReviewerDids: options.authorizedReviewerDids,
         authorizedRecipientDids: options.authorizedRecipientDids,
         notificationOrigin: options.notificationOrigin,
       });
@@ -878,8 +884,10 @@ function parseArgs(args: string[]): { positionals: string[]; options: ParsedOpti
       options.coordinationAuthClockSkewSeconds = Number(args[++index]);
     } else if (arg === "--auth-signature-lifetime-seconds") {
       options.coordinationAuthSignatureLifetimeSeconds = Number(args[++index]);
-    } else if (arg === "--designated-verifier-did") {
-      options.designatedVerifierDid = args[++index] as Did;
+    } else if (arg === "--enable-relay") {
+      options.relayEnabled = true;
+    } else if (arg === "--authorized-reviewer-did") {
+      (options.authorizedReviewerDids ??= []).push(args[++index] as Did);
     } else if (arg === "--authorized-recipient-did") {
       (options.authorizedRecipientDids ??= []).push(args[++index] as Did);
     } else if (arg === "--notification-origin") {
@@ -925,7 +933,7 @@ function requiredOptionValue(args: string[], index: number, option: string): str
 
 function usage(): string {
   const coordinationAuthFlags = "[--auth-enforcement] [--auth-audience <origin>] [--auth-clock-skew-seconds <seconds>] [--auth-signature-lifetime-seconds <seconds>]";
-  const routingFlags = "[--designated-verifier-did <did>] [--authorized-recipient-did <did>] [--notification-origin <origin>]";
+  const routingFlags = "[--enable-relay] [--authorized-reviewer-did <did>] [--authorized-recipient-did <did>] [--notification-origin <origin>]";
   const verifierRelayFlags = "[--verifier-relay-url <url>] [--verifier-relay-state <file>] [--verifier-poll-interval-ms <milliseconds>]";
   return [
     "Usage:",
@@ -937,6 +945,7 @@ function usage(): string {
     "  mpas config [--coordination <url>] [--action <url>] [--mode direct|relay] [--verifier-did <did>]",
     "  mpas config validate [<app>]",
     "  mpas key rotate [--suite Ed25519|P-256 | --use-key <key-file>]",
+    ...proposerUsage.map(line => "  " + line),
     "  mpas mcp add [--role proposer] <url> [--name <name>] [--harness <name>] [--harness-home <dir>] [--skill install|print] [--plugin <file>] [--replace-config]",
     "  mpas mcp add [--role verifier] <url> [--name <name>] [--plugin <file>] [--config-template <file>] [--replace-config]",
     "    <url> is the application's folder, for example https://github.com/<owner>/<repo>/tree/<ref>/<path>.",
@@ -949,7 +958,7 @@ function usage(): string {
     "  Harnesses: claude-code, claude-desktop, codex, cursor, hermes, openclaw",
     "",
     "  Services and tools:",
-    `  mpas adapter start [--config-dir <dir>] [--credential-dir <dir>] [--adapter-key <file>] [--journal-path <file>] [--trace <file>] [--host <host>] [--port <port>] ${verifierRelayFlags}`,
+    `  mpas adapter start [--config-dir <dir>] [--credential-dir <dir>] [--adapter-key <file>] [--journal-path <file>] [--trace <file>] [--host <host>] [--port <port>] ${verifierRelayFlags} ${coordinationAuthFlags}`,
     `  mpas daemon start [--config-dir <dir>] [--credential-dir <dir>] [--adapter-key <file>] [--journal-path <file>] [--trace <file>] [--host <host>] [--port <port>] [--coordination-port <port>] ${coordinationAuthFlags} ${routingFlags}`,
     "  mpas adapter status [--config-dir <dir>] [--host <host>] [--port <port>]",
     "  mpas daemon status [--config-dir <dir>] [--host <host>] [--port <port>]  # temporary alias",

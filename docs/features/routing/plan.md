@@ -1,6 +1,14 @@
 # MPAS Action Relay, Routing, and Work Notification — Implementation Plan
 
-**Status:** Separation revision planned. Proposer-selected Action routing specified, implementation and conformance pending.
+**Status** Proposer-selected addressing implemented in the local reference
+services. The [Proposer validation record](../proposer-cli-mcp/plan.md#validation-record)
+covers the wire and service tests, commands, versions and package gate.
+On 2026-12-18 the CLI suite passed 687 tests with two opt-in interop cases
+skipped. The SDK passed 615 and the generator passed 82. Two authenticated
+Verifiers received separate notifications and polls through one local relay.
+The unchanged generated bridge's extra-recipient submission was refused
+by both receivers and the single-recipient controls executed. No external
+service was changed or qualified.
 **Created:** 2026-08-20
 **Revised:** 2026-12-18
 **Feature specification:** [spec.md](./spec.md)

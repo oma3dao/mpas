@@ -8,7 +8,7 @@ Contracts for everything emitted are specified in [`docs/features/bridge-generat
 
 - Node.js >= 22
 - The upstream MCP server runnable from your shell (any command: `node`, `npx`, `docker run -i`, a binary)
-- Generated bridges install `@oma3/mpas@0.1.0-alpha.16` from npm. This SDK loads
+- Generated bridges install `@oma3/mpas@0.1.0-alpha.17` from npm. This SDK loads
   the generated version 2 plugins and existing version 1 plugins.
 
 ## Setup

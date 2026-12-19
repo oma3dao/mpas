@@ -82,7 +82,7 @@ export interface RoutingAuditEntry {
   purpose: "initialAction" | "actionResponse";
   sender: Did;
   recipients: Did[];
-  designatedVerifierDid: Did;
+  verifierDid: Did;
   payloadHash: Hash;
   createdAt: string;
 }
@@ -148,11 +148,12 @@ export class CoordinationStore {
     return result;
   }
 
-  beginRelayedAction(envelope: DeliveryEnvelope<ActionRequest>, verifierDid: Did): {
+  beginRelayedAction(envelope: DeliveryEnvelope<ActionRequest>): {
     created: boolean;
     response: Promise<ActionResponse>;
   } {
-    this.validateRelayedAction(envelope, verifierDid);
+    this.validateRelayedAction(envelope);
+    const [verifierDid] = envelope.recipients;
     const hash = computeJsonHash(envelope.payload.actionPackage.actionEnvelope);
     const existing = this.relayedActionsByEnvelopeHash.get(hash.value);
     if (existing) return { created: false, response: existing.result };
@@ -175,7 +176,7 @@ export class CoordinationStore {
     return { created: true, response: result };
   }
 
-  validateRelayedAction(envelope: DeliveryEnvelope<ActionRequest>, verifierDid: Did): void {
+  validateRelayedAction(envelope: DeliveryEnvelope<ActionRequest>): void {
     validateActionPackageBindings(envelope.payload.actionPackage);
     const hash = computeJsonHash(envelope.payload.actionPackage.actionEnvelope);
     const actionId = envelope.payload.actionPackage.actionEnvelope.actionId.value;
@@ -183,16 +184,23 @@ export class CoordinationStore {
     if (existing && existing.actionRef.actionEnvelopeHash.value !== hash.value) {
       throw new MpasServiceError(409, "ACTION_ID_CONFLICT", "Action ID already exists with a different envelope hash.");
     }
-    if (!envelope.recipients.includes(verifierDid)) {
-      throw new MpasServiceError(400, "INVALID_REQUEST", "Configured Verifier DID is not an envelope recipient.");
+    if (envelope.recipients.length !== 1 || envelope.sender !== envelope.payload.actionPackage.actionEnvelope.proposer.did) {
+      throw new MpasServiceError(400, "INVALID_REQUEST", "Action requires its Proposer as sender and one Verifier.");
+    }
+    if (existing && existing.verifierDid !== envelope.recipients[0]) {
+      throw new MpasServiceError(409, "idempotency_conflict", "This Action is already addressed to a different Verifier.");
+    }
+    const expiry = Date.parse(envelope.payload.actionPackage.actionEnvelope.expiresAt);
+    if (!Number.isFinite(expiry) || expiry <= this.now()) {
+      throw new MpasServiceError(409, "expired", "Action has expired.");
     }
   }
 
   validateResponseDelivery(
     envelope: DeliveryEnvelope<ActionResponse>,
     administrativelyAuthorizedRecipients: Iterable<Did> = [],
-  ): void {
-    this.responseDeliveryTarget(envelope, administrativelyAuthorizedRecipients);
+  ): ActionPackage {
+    return this.responseDeliveryTarget(envelope, administrativelyAuthorizedRecipients).envelope.payload.actionPackage;
   }
 
   submitResponseDelivery(
@@ -222,11 +230,15 @@ export class CoordinationStore {
     const responseHash = envelope.payload.actionEnvelopeHash;
     const stored = responseHash ? this.relayedActionsByEnvelopeHash.get(responseHash.value) : undefined;
     if (!stored) throw new MpasServiceError(404, "ACTION_NOT_FOUND", "Relayed action was not found.");
+    const action = stored.envelope.payload.actionPackage.actionEnvelope;
+    if (Date.parse(action.expiresAt) <= this.now() || (stored.envelope.expiresAt && Date.parse(stored.envelope.expiresAt) <= this.now())) {
+      throw new MpasServiceError(409, "expired", "Relayed Action has expired.");
+    }
     if (responseHash?.alg !== stored.actionRef.actionEnvelopeHash.alg) {
       throw new MpasServiceError(400, "ACTION_HASH_MISMATCH", "Action Response hash algorithm does not match the relayed Action.");
     }
     if (envelope.sender !== stored.verifierDid || envelope.payload.verifier?.did !== stored.verifierDid) {
-      throw new MpasServiceError(403, "permission_denied", "Response sender is not the relayed Action's designated Verifier.");
+      throw new MpasServiceError(403, "permission_denied", "Response sender is not the relayed Action's addressed Verifier.");
     }
     if (!envelope.recipients.includes(stored.envelope.payload.actionPackage.actionEnvelope.proposer.did)) {
       throw new MpasServiceError(400, "INVALID_REQUEST", "Response envelope must address the Action Proposer.");
@@ -413,6 +425,9 @@ export class CoordinationStore {
     validateAuthorizationRequirements(request.authorizationRequirements, actionEnvelopeHash, undefined, this.fixedNow);
     const actionId = request.actionPackage.actionEnvelope.actionId.value;
     const existingById = this.actionsById.get(actionId);
+    if (existingById && !hashesEqual(computeJsonHash(existingById.authorizationRequirements), computeJsonHash(request.authorizationRequirements))) {
+      throw new MpasServiceError(409, "ACTION_ID_CONFLICT", "Workflow requirements cannot be changed.");
+    }
     if (existingById && existingById.actionRef.actionEnvelopeHash.value !== actionEnvelopeHash.value) {
       throw new MpasServiceError(409, "ACTION_ID_CONFLICT", "Action ID already exists with a different envelope hash.");
     }
@@ -506,13 +521,13 @@ export class CoordinationStore {
   private recordRoutingAudit(
     purpose: RoutingAuditEntry["purpose"],
     envelope: DeliveryEnvelope<unknown>,
-    designatedVerifierDid: Did,
+    verifierDid: Did,
   ): void {
     this.routingAuditEntries.push({
       purpose,
       sender: envelope.sender,
       recipients: [...envelope.recipients],
-      designatedVerifierDid,
+      verifierDid,
       payloadHash: computeJsonHash(envelope.payload),
       createdAt: new Date().toISOString(),
     });
@@ -738,12 +753,16 @@ function validateAuthorizationRequirements(
       typeof raw.actionEnvelopeHash.value !== "string" ||
       !isRecord(raw.verifier) ||
       typeof raw.verifier.did !== "string" ||
-      !raw.verifier.did.startsWith("did:") ||
+      !/^did:[a-z0-9]+:[^\s/?#]+$/.test(raw.verifier.did) ||
       !isRecord(raw.approvalRequirements)) {
     throw new MpasServiceError(400, "INVALID_REQUEST", "Authorization Requirements are malformed.");
   }
-  try { readApprovalRequirements(raw.approvalRequirements); }
+  let eligibleSigners: Did[];
+  try { ({ eligibleSigners } = readApprovalRequirements(raw.approvalRequirements)); }
   catch { throw new MpasServiceError(400, "INVALID_REQUEST", "Approval requirements are malformed, unachievable, or exceed limits."); }
+  if (eligibleSigners.some((did) => !/^did:[a-z0-9]+:[^\s/?#]+$/.test(did))) {
+    throw new MpasServiceError(400, "INVALID_REQUEST", "Authorization signer DID is malformed.");
+  }
 
   if (requirements.result !== "additionalApprovalsRequired") {
     throw new MpasServiceError(400, "INVALID_REQUEST", "Approval workflow requires additional-approval requirements.");

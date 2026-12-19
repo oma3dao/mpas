@@ -28,7 +28,7 @@ const SCHEMA_VERSION = 3;
 const TERMINAL_STATES: ReadonlySet<BridgeWorkflowState> = new Set(["resolved", "unresolvable", "cancelled"]);
 
 export class SqliteWorkflowStore implements WorkflowStore {
-  private readonly db: DatabaseSync;
+  protected readonly db: DatabaseSync;
   private readonly now: () => number;
 
   constructor(path: string, options: { now?: () => number } = {}) {
@@ -37,14 +37,17 @@ export class SqliteWorkflowStore implements WorkflowStore {
       mkdirSync(dirname(path), { recursive: true });
     }
     this.db = new DatabaseSync(path);
-    this.db.exec("PRAGMA journal_mode = WAL");
     this.db.exec("PRAGMA busy_timeout = 5000");
+    this.db.exec("PRAGMA journal_mode = WAL");
     this.migrate();
   }
 
   close(): void {
     this.db.close();
   }
+
+  /** Optional client-specific context, committed in the same transaction as the Action. */
+  protected onActionStored(_taskId: string, _actionId: string): void {}
 
   createWorkflow(input: CreateWorkflowInput): WorkflowRecord {
     if (input.taskId === input.actionId) {
@@ -74,6 +77,7 @@ export class SqliteWorkflowStore implements WorkflowStore {
       this.db
         .prepare("INSERT INTO workflow_action_aliases (action_id, task_id) VALUES (?, ?)")
         .run(input.actionId, input.taskId);
+      this.onActionStored(input.taskId, input.actionId);
       this.db.exec("COMMIT");
     } catch (error) {
       rollback(this.db);
@@ -113,6 +117,7 @@ export class SqliteWorkflowStore implements WorkflowStore {
       this.db
         .prepare("INSERT INTO workflow_action_aliases (action_id, task_id) VALUES (?, ?)")
         .run(input.actionId, taskId);
+      this.onActionStored(taskId, input.actionId);
       const result = this.db
         .prepare(
           `UPDATE workflows

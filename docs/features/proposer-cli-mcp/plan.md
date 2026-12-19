@@ -1,6 +1,7 @@
 # MPAS Proposer CLI for upstream MCP servers — implementation plan
 
-**Status** Planned, 2026-12-18. No implementation or acceptance results yet.
+**Status** Implemented locally, 2026-12-18. Release qualification remains
+open. See the [validation record](#validation-record) for evidence and limits.
 
 **Contract** [CLI specification](./spec.md), [Core v0.4 §6.8.4](../../../specs/mpas-specification.md#684-action-relay), [HTTP Profile v0.4 §6.3](../../../specs/mpas-profile-http.md#63-actionrequest), [bridge profile](../../../specs/mpas-profile-mcp-proposer-bridge-client.md#5-mpas-task-metadata), [participant installer](../install-script/spec.md#97-mpas-proposer-add).
 
@@ -61,16 +62,16 @@ Phase 6 regressions and Phase 7 checks.
 |---|---|
 | I01 | Install with `--skills-dir` in a clean Proposer home and a multi-role home without prompts, a harness, npm lookup, bridge package or upstream credentials. Check the single installed skill, printed path, preamble, source, install record and README output. Missing URL or missing, valueless or empty `--skills-dir` is a usage error, including on repeats. Assert the §9.7 diagnostic, no downloads and no changes. Missing account, wrong role and forbidden flags still fail without changes. |
 | I02 | Exercise fixed and moving GitHub refs, ordinary HTTPS folders, loopback fixtures, insecure URLs, mixed downloads and failure between writes. Resolve one revision where possible. Check source and content digests, file permissions, atomic rollback and crash recovery. No execution of publisher commands. |
-| I03 | Accept the existing plugin, full snapshot and metadata alone. Include deliberately ungoverned tools. Reject absent or malformed files, unsupported profile or format, mismatched discovery protocol version, missing surface, duplicate names, changed descriptions, schemas or extensions, and inconsistent hashes or name sets before installation. |
+| I03 | Accept the existing plugin, full snapshot and metadata alone. Include deliberately ungoverned tools and version 1 and 2 plugins with no operations. Apply the SDK byte limit to the original download. Reject absent or malformed files, unsupported profile or format, mismatched discovery protocol version, missing surface, duplicate names, changed descriptions, schemas or extensions, and inconsistent hashes or name sets before installation. |
 | I04 | Compare CLI-derived and generated bindings for no pin, a pinned image, repeated equivalent pins and ambiguous pins. Check normalized lowercase digest, no tag resolution, no pin invented from the executable, and failure on ambiguity. Verify adapter rejection if a pin is missing on one side or differs. |
 | I05 | Test inherited account pair, explicit override with two Verifiers sharing a relay, a direct endpoint, missing default fields and missing Coordination URL. Reject malformed routes, duplicate Verifier dIDs, invalid URLs, dIDs or unknown fields. Editing the input file has no effect. Reinstall to change or clear the override. |
 | I06 | Refuse ambiguous application dIDs, name and source collisions and replacement of another application. Replace the same installation atomically. Keep retained tasks, prior plugin copies and a same-name bridge usable. Test both install orders and independent skills and stores. |
-| I07 | Validate by name and across the home without network access. Detect modified local plugin, snapshot, derived binding, route or missing files. Confirm ordinary Proposer harness registration, Maintainer setup including `none`, and Verifier installation still work without CLI-only inputs. |
+| I07 | Validate by name and across the home without network access. Isolate damaged entries, reject both sides of a conflict and repair only an installation with an intact identity. Exercise unrelated applications while a snapshot is missing. Detect modified local plugin, snapshot, derived binding, route or missing files. Confirm ordinary Proposer harness registration, Maintainer setup including `none`, and Verifier installation still work without CLI-only inputs. |
 | I08 | Install into a path with spaces and add a second application sharing it. Verify one active `SKILL.md` and one `installed` line in `proposer/skills.jsonl`. Upgrade the CLI and repeat with the same source, name and directory, omitting `--routes` and `--replace-config`. Verify a backup, the new active bytes and an `updated` line. An identical repeat leaves the file, timestamps, backups and log unchanged. No application download or change to either application's routes, plugin, snapshot or tasks during refresh. |
 | I09 | Supply a second skills directory on a refresh, upgrade, explicit replacement and second application. Test absent, identical and different targets. Verify only the selected folder gets updates and backups. Seed history with paths to inaccessible or deleted copies and verify the installer never reads the log or inspects those paths. |
 | I10 | Delete the active file and reinstall in the same or a different folder. Verify bundled bytes, an `Installed` report, a new `installed` entry even for a repeated path and no backup. Leave other folders untouched. |
 | I11 | Replace edited and unrelated regular files without prompting. Check exact previous bytes in `SKILL-old.md`, `SKILL-old-2.md` and `SKILL-old-3.md` on successive changes. Prepopulate a sequence with a gap and verify the first free name wins. Check the §11 report names the actual backup and active file and states that the previous instructions are inactive. Preserve existing backups and unrelated files in the skill directory. |
-| I12 | Refuse symlinks in the path, at the active file or at a candidate backup name, including dangling links and attempts with `--replace-config`. Check nonzero exit, path and safe next step, no changes and no link traversal. Fail backup creation, race a competing backup and interrupt replacement. Verify no clobbering, no gap or partial active file, rollback and successful retry. |
+| I12 | Allow the selected root to resolve through symlinks. Retarget it during installation and verify the resolved destination stays fixed. Refuse symlinks at the managed folder, active file or a candidate backup name, including dangling links and attempts with `--replace-config`. Check nonzero exit, path and safe next step, no changes and no link traversal. Fail backup creation, race a competing backup and interrupt replacement. Verify no clobbering, no gap or partial active file, rollback and successful retry. |
 
 For I08–I11, verify the exact §11 report for `Installed`, `Updated` and
 `Reused` without prompts or confirmation flags. Preserve existing permissions
@@ -122,12 +123,12 @@ and service. Avoid a global startup sweep or a detached process.
 | T02 | Compare working metadata and terminal records with bridge task builders in every workflow state. Verify digest against stored package, conditional requirements, poll freshness, expiry, timestamps and hints. Distinguish registration pending from available review. No invented approval counts. |
 | T03 | Immediate success, native tool error, policy refusal, expired Action, unresolved execution and cancelled record all follow §2.4. Assert result fidelity, `isError`, terminal metadata omission and exit codes. Local command errors use stderr and a nonzero exit. No secret or signed-header diagnostics. |
 | T04 | A response after one second can still finish in `call`. Bound a stalled initial send, workflow registration, poll and completed-package send by one 45-second budget per command. No human wait, child worker, spin or discarded in-flight outcome. Confirm the bridge retains its one-second fast path. |
-| T05 | Restart between A1, replacement, workflow registration, approval and completed submission. Repeat through A3. Same task, payload, route and binding, fresh Action ID, hash, expiry, signature and mutation keys per replacement. Verify no A1 resubmission after the approval requirement. |
-| T06 | Lose a response at each mutation. Check exact retries reuse the original mutation key and request identity, with fresh nonce. Honor pending, 503, network failure, backoff and `Retry-After` across restart. No retry on permanent rejection or definitive execution. |
-| T07 | Verify no polling on startup, listing, idle time or completed-task reads. Check the 60-second and 2-second hints, retry floor, 10-second Coordination limit and at most one simultaneous poll across processes. Record poll freshness only after success. |
+| T05 | Restart between A1, replacement, workflow registration, approval and completed submission. Interrupt immediately after saving `additionalApprovalsRequired` and before committing A2, both on the initial response and after `pending`. Verify recovery registers A2 once without resubmitting A1. Repeat replacement through A3. Include an approval requirement after a pending result in the bridge and CLI. Preserve nested requirements, override Signers and the expected review artifact. Reject impossible thresholds before registration. Same task, payload, route and binding, fresh Action ID, hash, expiry, signature and mutation keys per replacement. |
+| T06 | Lose a response at each mutation. Check exact retries reuse the original mutation key and request identity, with fresh nonce. Honor pending, 503, network failure, backoff and `Retry-After` across restart. No retry on permanent rejection or definitive execution. Check both replay codes after loss of the initial result and report uncertainty. |
+| T07 | Verify no polling on startup, listing, idle time or completed-task reads. Check the 60-second and 2-second hints, retry floor, 10-second Coordination limit and at most one simultaneous poll across processes even when the first poll exceeds ten seconds. Record poll freshness only after success. |
 | T08 | One poll returns approvals for tasks on different Verifiers. Persist both, submit only the observed task and resume the other later through its own route. Ignore unrelated identities, services and retired Action updates. |
 | T09 | Change defaults while an explicit route remains allowed. Then remove the original route, change the plugin, binding or Coordination service, or attempt a status override. Continue only with the original valid settings. Retain blocked tasks without transmitting or rerouting. |
-| T10 | Race separate CLI processes on the same task. Verify exclusion, prompt claim release after clean exit, safe takeover after a killed worker's lease expires and one upstream execution. Check a simultaneous bridge cannot resume a CLI task or vice versa. |
+| T10 | Race separate CLI processes on the same task. Both must return valid task state. Exercise parallel first calls, independent calls, discovery and listing during a stalled submission. Race installation, configuration and key rotation against runtime work. Check the busy diagnostic and zero work for a refused call. Verify per-task exclusion, prompt claim release after clean exit, safe takeover after a killed worker's lease expires and one upstream execution. Check a simultaneous bridge cannot resume a CLI task or vice versa. |
 | T11 | Rotate the signing key and attempt foreign and unknown task access. Verify invisibility, no signing and no disclosure. Test expiry before remote work, 24-hour result retention, a later Action expiry, purge and private SQLite/WAL permissions. |
 
 ## 4. Agent and package qualification
@@ -149,6 +150,7 @@ npm --prefix sdk/protocol test
 npm --prefix sdk/protocol run build
 npm --prefix bridge-generator run build
 npm --prefix bridge-generator test
+npm --prefix bridge-generator run test:generated
 npm --prefix cli run typecheck
 npm --prefix cli run build
 npm --prefix cli test
@@ -158,3 +160,211 @@ npm --prefix cli run test:e2e:mcp-bridge
 The isolated packaging test uses a temporary output directory. Never publish
 as part of qualification. Mark complete only with evidence for every ID and
 no unresolved delivery, replay, identity or duplicate-execution failures.
+
+## Validation record
+
+Local working tree based on `ca85568`, 2026-12-18, Node v22.23.2.
+The locally packed release candidate was `@oma3/mpas-cli@0.1.0-alpha.6`.
+The CLI and newly generated bridges pin
+published `@oma3/mpas@0.1.0-alpha.17`. The SDK source tree was tested
+independently. Test services bound to loopback. The application checkout
+was read-only. **Release qualification is open** pending E04.
+
+### Builds and tests
+
+The commands ran from the repository root with loopback access for the
+service tests.
+
+| Command | Result |
+|---|---|
+| `npm --prefix sdk/protocol run typecheck` | Passed |
+| `npm --prefix sdk/protocol test` | 673 passed across 49 files. The independent OpenSSL 4.0.3 checks passed for Approvals, receipts, HTTP signatures and tampering. |
+| `npm --prefix sdk/protocol run build` | Passed |
+| `npm --prefix bridge-generator run build` | Passed |
+| `npm --prefix bridge-generator test` | 88 passed across 8 files |
+| `npm --prefix bridge-generator run test:generated` | A fresh installation resolved published alpha.17, loaded the generated version 2 plugin and listed all three fixture tools. |
+| `npm --prefix cli run typecheck` | Passed |
+| `npm --prefix cli run build` | Passed, including skill bundling |
+| `npm --prefix cli test` | 747 passed, two opt-in Wivity Link cases skipped. The runner excludes local-SDK-only tests when using the published dependency. |
+| `npm --prefix cli test -- tests/installer/proposer.test.ts tests/installer/proposer-tasks.test.ts` | 37 passed, including the interrupted and uninterrupted T05 paths after `pending`. |
+| `npm --prefix cli run test:e2e:mcp-bridge` | 8 passed, covering Tasks and conventional MCP clients |
+
+The additional SDK test-source check,
+`sdk/protocol/node_modules/.bin/tsc --project sdk/protocol/tsconfig.json --noEmit`,
+reported 29 errors in test files. A separate archive of upstream main
+(`a89f303`) produced byte-for-byte identical diagnostics with the same
+dependencies. The SDK release typecheck covers production code and passed.
+
+The package was built before packing. For a repeat run, use a fresh
+temporary directory for `Q`. The run used an isolated copy of the CLI
+dependency manifests and a populated npm cache. The application argument
+is a read-only checkout. The test scripts start their own servers, create
+temporary homes and stop their processes on exit.
+
+```sh
+Q=$(mktemp -d)
+cp cli/package.json cli/package-lock.json cli/.npmrc "$Q/"
+npm ci --prefix "$Q" --offline --ignore-scripts --no-audit --no-fund
+npm --prefix cli run build
+npm pack ./cli --offline --ignore-scripts --pack-destination "$Q" --cache "$Q/cache" --silent
+version=$(node -p "require('./cli/package.json').version")
+npm install --prefix "$Q" --no-save --no-audit --no-fund --ignore-scripts --offline "$Q/oma3-mpas-cli-$version.tgz" --cache "$Q/cache"
+node cli/tests/scripts/qualify-proposer.mjs "$Q/node_modules/@oma3/mpas-cli" ../mpas-applications/applications/github
+node cli/tests/scripts/proposer-budget.mjs "$Q/node_modules/@oma3/mpas-cli"
+```
+
+The local alpha.6 archive's SHA-256 was
+`807b842cf0e4ba9e802a6618025be8122a534dadfc6b529570bc84dc737ab80b`.
+The first script uses the installed CLI, Credential Adapters, reference
+relay and Coordination Service. It also runs the generated bridge with
+a separate workflow database. The second uses a recording HTTP endpoint
+to control delays, approvals and invalid responses. Its results apply to
+client behavior only.
+
+### Evidence by acceptance case
+
+The tables describe the exercised cases. They distinguish service tests,
+controlled failure injection and actual upstream calls. Unexercised
+variants are listed below.
+
+| Case | Observed behavior |
+|---|---|
+| R01 | Two Verifiers signed separate WebSocket subscriptions and delivery polls against one relay. Only the addressed subscription woke for each submission. Poll pages and the routing audit agreed on the sole recipient. |
+| R02 | The direct and relay suites rejected invalid recipient sets, changed signed bytes, wrong audiences and invalid hashes. Signed preflight failures left the nonce usable. A successful submission consumed it. Wrong senders and expiry were checked at service boundaries. |
+| R03 | Direct tests covered bare and addressed requests and unserved destinations. The relay rejected bare requests. Invalid worker deliveries produced no dispatch or cursor advancement. |
+| R04 | Signed tests refused impersonation and mismatched response hashes. The original response was returned on retry. Authorized response copies had independent cursors and replay. Unauthorized copies were refused. |
+| R05 | A bounded held request returned 503. The later response satisfied an equivalent retry. Changing the recipient under the same key returned 409. Dropping a real response and retrying produced one upstream write. |
+| R06 | Feedback alone left review empty. Explicit registration exposed the replacement to authorized threshold and override candidates with unchanged requirements. An unauthorized candidate inside a nested group blocked registration without consuming the nonce. Relay-copy permission alone gave no review rights. |
+| R07 | The generated bridge signed both recipient addresses and both receiving endpoints returned 400. No delivery or execution was added. Single-recipient controls executed. Generic response copies remained available. |
+
+| Case | Observed behavior |
+|---|---|
+| I01 | Temporary-home tests exercised usage failures before downloads, role checks, forbidden flags, the printed path, preamble and README guidance. A packed installation needed no harness, bridge package or upstream credentials. |
+| I02 | Injected downloads covered GitHub revision selection, HTTPS and invalid inputs. Real loopback downloads, failed writes and interrupted installs exercised digests, permissions and recovery. No publisher command ran. |
+| I03 | The three existing artifacts sufficed. Versions 1 and 2 with empty operations installed byte for byte and reloaded through the SDK. A valid JSON document padded beyond the SDK limit left the home and skills directory unchanged. Tests retained ungoverned tools and rejected missing files, duplicate names, changed definitions, protocol drift, incompatible profiles and inconsistent tool sets. |
+| I04 | Checked unpinned commands, equivalent mixed-case pins, an executable containing a digest and ambiguous pins. Adapter tests rejected missing or inconsistent bindings before execution. |
+| I05 | Tested defaults, saved overrides, editing the source routes file, clearing the override, malformed URLs and duplicate or unknown entries. Two Verifiers shared one relay and also ran on direct routes. |
+| I06 | Tested application identity collisions, atomic replacement, retained tasks, same-name bridge installation in either order and separate bridge and CLI databases. |
+| I07 | Named validation isolated a damaged entry. Whole-home validation reported both successes and failures. With a missing publisher snapshot, the packed CLI ran two simultaneous calls to a different application and restored the snapshot through explicit replacement. Tests also restored corrupted plugin bytes and rejected wrong identities and conflicting records. Existing installer tests covered harness, Maintainer and Verifier paths. |
+| I08 | Two applications shared one active skill. A changed bundled skill refreshed offline. Reuse preserved timestamps and log bytes. Install and update records included version, UTC time and absolute path. |
+| I09 | For refresh, upgrade, explicit replacement and adding a second application, each of absent, identical and different targets in another directory behaved independently. The installer ignored inaccessible historical paths and preserved siblings. |
+| I10 | Reinstalling after deletion restored the active bytes, recorded another installation and created no backup. |
+| I11 | Edited files were backed up byte for byte. Tests covered numbered names, the first free gap, existing backups and reports naming the selected files. |
+| I12 | The macOS test passed an unresolved `/tmp` path. A directory alias retargeted during commit could not redirect installation. Tests refused links below the selected root, raced a backup and forced write, commit and log failures. SIGKILL on either side of rename exposed complete old or new bytes. The next process recovered the prior application, skill and history. Failed log appends warned without undoing the install. |
+
+| Case | Observed behavior |
+|---|---|
+| D01 | Offline discovery matched all 44 names, descriptions and full tool definitions in the publisher snapshot. Keyless tests included ungoverned operations, unknown extensions and an empty surface. |
+| D02 | Exact identifiers were required. Unknown tools and changed installs were rejected. Instruction-like descriptions were returned as data. |
+| D03 | Tested implicit and explicit single routes, ambiguous and unknown destinations, and disallowed overrides. The packed CLI sent no Action for an unconfigured Verifier. |
+| D04 | Inline JSON and stdin preserved Unicode and nested objects. Duplicate keys, non-objects, trailing values, schema violations and remote references failed locally. Local references worked with implicit, draft-07 and 2020-12 schemas. |
+| D05 | The generated bridge and installed CLI emitted matching execution payloads and bindings. Signed direct and relayed calls used the selected Verifier. Tests verified the proposal signature, canonical hash, audience and retry identity. |
+| D06 | A redirect, invalid response, wrong Verifier and corrupted A2 receipt could not produce a trusted success. The adapter refused stale bindings before upstream execution. |
+
+| Case | Observed behavior |
+|---|---|
+| T01 | The database already contained task, routing and mutation data at first send. Processes killed before send, after send and before stdout left discoverable tasks. Repeated identical calls produced distinct task IDs, Action IDs and mutation keys. |
+| T02 | The CLI output for signed SQLite fixtures matched the complete SDK task builder output in all nine workflow states. Checks included package digests, conditional requirements, freshness, polling hints and omission of terminal metadata. |
+| T03 | Cases included success, native `isError`, policy refusal, expiry, cancellation and unknown outcome on replay. Local errors had nonzero exit status. |
+| T04 | A 1.5-second response completed in `call`. Stalling any one of four remote stages returned a discoverable working task. See measured times below. |
+| T05 | Separate invocations reached A3 against the recording service. The task, binding, payload and recipient stayed fixed. Replacement IDs and mutation keys changed. The controlled-clock test also compared signatures, envelope hashes and expiries. Both interruption tests registered A2 without resending A1. See [SDK workflow recovery](#sdk-workflow-recovery). |
+| T06 | The preload discarded a real response after initial submission, registration and completed submission. Retries preserved the body and changed the transport signature input. Tests covered pending feedback, 503, a 120-second retry floor and unrecoverable replay. |
+| T07 | Two processes competed to observe the same pending task. The service saw one poll. In a separate stalled poll, a competing process still returned local state after 10.1 seconds with no second poll. Listing, idle time and completed reads produced no extra polls. Early status respected the ten-second minimum. Failed polling left freshness unset. |
+| T08 | One signed poll collected two independent approvals for different Verifiers. Only the observed task executed. A later process submitted the other task without polling again. Controlled updates for another service, an unknown ID and a retired Action had no effect. |
+| T09 | Removing routes blocked both abandoned tasks until the original routes were restored. Changing Coordination blocked submission. A changed default left an authorized explicit route usable. After a 503, a due retry stopped on either a changed plugin or a changed binding. Restoring the installation allowed the original request body through. |
+| T10 | Four parallel first calls created four tasks. During a stalled call, discovery, listing, status and an independent call succeeded. Installation, configuration and key rotation returned `MPAS_HOME_BUSY`. A call refused during installation created no task or HTTP request. After real lease expiry both observers returned valid state for each killed command. Each original call produced one upstream write. The generated bridge used a separate store and its tasks were absent from the CLI listing. |
+| T11 | A different signing identity saw no prior tasks. A foreign ID and an unknown ID produced the same error. Tests covered pre-I/O expiry, 24-hour retention, a later signed expiry, purge and owner-only SQLite, WAL and shared-memory files. |
+
+The recording service measured elapsed time around each child process,
+including Node startup and local persistence. The shared network budget
+was 45 seconds. Registration and completed submission each followed an
+earlier three-second response in the same invocation.
+
+| Condition | Wall time | Returned status |
+|---|---:|---|
+| Response delayed by 1.5 seconds | 1,996 ms | `completed` |
+| Stalled initial Action | 45,467 ms | `working` |
+| Stalled registration | 45,467 ms | `working` |
+| Stalled Coordination poll | 45,318 ms | `working` |
+| Stalled completed Action | 45,319 ms | `working` |
+
+| Case | Observed behavior |
+|---|---|
+| E01 | The installed archive used an alternate account and a separate skills path containing spaces. The single active file matched the bundle. The path, preamble, history and offline commands were checked against the real application folder. |
+| E02 | Two independent MCP server processes used stdio and Streamable HTTP. Both auto-authorized and independently approved calls succeeded over both direct and relay paths on each transport. The adapter supplied the upstream credential. The ledger and native results matched the submitted arguments. |
+| E03 | Two Verifiers served one application. Ambiguity, a wrong selector, denial and self-approval produced no unauthorized call. Withheld approval stayed pending. Lost responses and restarts reconciled without duplicate execution. Including bridge controls, recovery, native error and batched approvals, the final fixture recorded 13 stdio and 7 HTTP writes. |
+| E04 | **Open.** Byte comparison, offline refresh, backup preservation and scripted command sequences passed. No configured agent session loaded the skill or interacted with a human reviewer. |
+| E05 | The affected suites and both bridge client modes passed. The generator and packed installer agreed on unpinned, pinned, repeated equivalent and ambiguous digests. One-sided pins caused no upstream call. No application changes were needed. |
+
+### CLI alpha.6 release rehearsal
+
+The [release guide](../../../cli/RELEASING.md) build and test commands
+passed in a separate copy of the working tree with a clean offline
+`npm ci`. Its 244-file archive matched the first build byte for byte.
+Both a temporary global install and `npx` ran the packed CLI. In disposable
+homes, Proposer and Verifier installations from the public Railway folder
+reported the same plugin artifact DID. The active Proposer skill matched
+the source, `apps` listed Railway and the Verifier saved a draft.
+
+All 11 shell blocks passed Bash syntax checks. With simulated registry
+and Git responses, verification handled a temporary 404, delayed tags,
+timeout, a digest mismatch, an empty shell, session restoration and
+local or remote tags. Conflicting commits and tag messages blocked the
+push. No publication, Git tag or hosted CI result is claimed. Build and
+verify the release again from the reviewed main commit.
+
+### SDK workflow recovery
+
+The CLI and bridge recovery tests passed without the two Proposer store
+overrides. Alpha.17 replaces a pending Action atomically from
+`awaitingVerifierResult`. In T05 the CLI kept the task ID, registered a
+fresh Action and preserved the nested approval requirements, override
+Signer and expected review artifact. The SDK's `readApprovalRequirements`
+rejected an impossible nested threshold before any Coordination request.
+
+The packed CLI test killed the process with `SIGKILL` at the start of
+`replaceAction`. SQLite still held A1 in `created` with the matching
+`additionalApprovalsRequired` response. After the claim expired, a new
+`status` process sent exactly one registration for A2 on the same task.
+The relay saw no second A1 submission and the upstream ledger showed no
+new write. The installer test separately interrupted the SQLite save path
+immediately after commit on a `pending` recheck. The next invocation
+registered A2 even though the test Verifier would have accepted a resend.
+
+Both regressions failed in disposable copies with only the saved-response
+check removed from `WorkflowTransport.submitActionRequest`. The packed
+copy sent an extra `DeliveryEnvelope` before registration. The installer
+test saw a third Verifier request in place of registration.
+
+A separate local probe used published alpha.17's `BridgeWorkflowEngine`,
+the bridge SQLite store and recording endpoints. After reopening the store
+with a new worker past claim expiry, `advanceTask` resubmitted A1 from
+both `created` and `awaitingVerifierResult` despite the saved feedback.
+Keep the CLI check until the shared SDK resumes replacement directly and
+both regressions pass against that published version without the check.
+
+After a lost initial response, both `REPLAY_DETECTED` and
+`ACTION_ID_HASH_MISMATCH` produced `RESULT_UNAVAILABLE` with an uncertain
+outcome. Ordinary policy refusals stayed definitive. Existing bridge
+installations need their own dependency update to receive these fixes.
+
+### Limits and integration work
+
+- The agent exercise needs a disposable configured skills directory
+  outside the MPAS home. In a fresh session after upgrading, check which
+  file the agent loads. Give it an ambiguous request, select a Verifier,
+  withhold and then grant independent human approval, interrupt stdout
+  and inspect the transcript and upstream ledger. Check that it resumes
+  the same task and distinguishes tool errors from uncertain outcomes.
+  No E04 invocation or human acceptance is claimed.
+- The isolated installer tests use injected HTTPS and GitHub responses.
+  The packed qualification scripts used loopback. The separate release
+  rehearsal downloaded the public Railway files. The nine-state comparison is a local
+  rendering test using durable records. The process and service tests
+  above provide separate evidence for live transitions and retries.
+- The SDK loads plugins by path. The CLI writes the downloaded bytes to a
+  private file for validation and removes it afterward.
+- The SDK HTTP clients still follow redirects. Signed requests use the CLI
+  transport to refuse redirects and enforce one shared 45-second deadline.
+- The tested tree includes the home-resolution changes from PR #132.
+  The account, installer, adapter and relay worker suites passed together.

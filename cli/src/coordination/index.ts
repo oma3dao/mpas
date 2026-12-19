@@ -20,7 +20,8 @@ interface ParsedArgs {
   authAudiences?: string[];
   authClockSkewSeconds?: number;
   authSignatureLifetimeSeconds?: number;
-  designatedVerifierDid?: Did;
+  relayEnabled?: boolean;
+  authorizedReviewerDids?: Did[];
   authorizedRecipientDids?: Did[];
   notificationOrigin?: string;
 }
@@ -31,7 +32,8 @@ export async function runCoordinationService(args = process.argv.slice(2)): Prom
     host: options.host,
     port: options.port,
     auth: coordinationAuthOptions(options),
-    designatedVerifierDid: options.designatedVerifierDid,
+    relayEnabled: options.relayEnabled,
+    authorizedReviewerDids: options.authorizedReviewerDids,
     authorizedRecipientDids: options.authorizedRecipientDids,
     notificationOrigin: options.notificationOrigin,
   });
@@ -69,8 +71,10 @@ function parseArgs(args: string[]): ParsedArgs {
       options.authClockSkewSeconds = Number(args[++index]);
     } else if (arg === "--auth-signature-lifetime-seconds") {
       options.authSignatureLifetimeSeconds = Number(args[++index]);
-    } else if (arg === "--designated-verifier-did") {
-      options.designatedVerifierDid = args[++index] as Did;
+    } else if (arg === "--enable-relay") {
+      options.relayEnabled = true;
+    } else if (arg === "--authorized-reviewer-did") {
+      (options.authorizedReviewerDids ??= []).push(args[++index] as Did);
     } else if (arg === "--authorized-recipient-did") {
       (options.authorizedRecipientDids ??= []).push(args[++index] as Did);
     } else if (arg === "--notification-origin") {
