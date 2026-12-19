@@ -193,10 +193,16 @@ Here `VERIFIER_DID` is the exact Verifier dID selected from `apps`.
 also accepted. Prefer standard input for content that should stay out of
 shell history and process listings. Omitting the option supplies `{}`.
 Reject unknown applications or tools, malformed JSON, duplicate keys,
-non-object arguments and schema violations before signing. Preserve argument
-values without coercion or insertion of defaults. Validate against the
-captured input schema locally. Do not fetch external schema references.
-Reject unsupported validation requirements before signing.
+non-object arguments and values that cannot be canonically signed before
+submitting a request. As in the generated MCP bridge, pass the parsed
+object through unchanged. Do not coerce values, insert defaults, remove
+fields or rewrite arguments.
+
+Keep the captured input schema intact for discovery and tool-surface
+binding. The CLI does not compile it, validate arguments against it or
+fetch schema references. The Verifier applies its own validation and
+authorization rules. The upstream tool validates its native arguments.
+Preserve errors returned by the tool.
 
 The CLI constructs this MCP Execution Payload.
 

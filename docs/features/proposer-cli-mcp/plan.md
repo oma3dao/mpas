@@ -104,7 +104,7 @@ operator's destination selection separate from application arguments.
 | D01 | With network and signing disabled, exercise command help, `apps` and both application help forms. Compare every name, description and full definition with the snapshot, including schemas, annotations and unknown extensions. Test an empty surface and an installation with no governed operations. No tasks or upstream processes. |
 | D02 | Require exact application dID and native tool name. Reject aliases, unknown tools, conflicting installations and post-install drift. Descriptions containing instructions cannot change configuration or execute code. |
 | D03 | Select the sole route implicitly and explicitly. With multiple routes require an exact Verifier dID. Reject a mismatched selector, URL override, caller task ID or idempotency key before signing or network I/O. No redirect or failover after rejection. |
-| D04 | Check inline and stdin JSON, omitted arguments, Unicode and nested data. Reject duplicate keys at any depth, malformed or multiple values, non-objects and schema violations. Cover draft-07, 2020-12 and implicit schema dialects, local references and unsupported remote references. Verify no schema fetch, coercion, default insertion or shell interpretation. |
+| D04 | Check inline and stdin JSON, omitted arguments, Unicode and nested data. Reject duplicate keys at any depth, malformed or multiple values, non-objects and unsignable values. With captured schemas containing extension keywords and formats, verify that help and binding retain the schemas and that the packed CLI passes the parsed object unchanged to the Verifier and upstream tool. Cover native schema mismatches and downstream errors. Verify no schema fetch, coercion, default insertion, field removal or shell interpretation. |
 | D05 | Compare direct and relayed CLI requests with the bridge's payload and upstream binding for the same tool. Verify the CLI uses the original name and arguments, canonical payload hash, application and profile, Proposer signature, sole selected recipient, audience and full binding on initial, replacement and retry submissions. Keep transport, credentials and selectors out of the signed execution payload. |
 | D06 | Reject conflicting identities in the response, requirements or receipt before advancing, including on A2. Test malformed and mismatched responses and an adapter with a stale surface. No second destination or unintended execution. |
 
@@ -163,7 +163,7 @@ no unresolved delivery, replay, identity or duplicate-execution failures.
 
 ## Validation record
 
-Local working tree based on `ca85568`, 2026-12-18, Node v22.23.2.
+Local working tree based on `8d8bc71`, 2026-12-18, Node v22.23.2.
 The locally packed release candidate was `@oma3/mpas-cli@0.1.0-alpha.6`.
 The CLI and newly generated bridges pin
 published `@oma3/mpas@0.1.0-alpha.17`. The SDK source tree was tested
@@ -185,8 +185,8 @@ service tests.
 | `npm --prefix bridge-generator run test:generated` | A fresh installation resolved published alpha.17, loaded the generated version 2 plugin and listed all three fixture tools. |
 | `npm --prefix cli run typecheck` | Passed |
 | `npm --prefix cli run build` | Passed, including skill bundling |
-| `npm --prefix cli test` | 747 passed, two opt-in Wivity Link cases skipped. The runner excludes local-SDK-only tests when using the published dependency. |
-| `npm --prefix cli test -- tests/installer/proposer.test.ts tests/installer/proposer-tasks.test.ts` | 37 passed, including the interrupted and uninterrupted T05 paths after `pending`. |
+| `npm --prefix cli test` | 748 passed with the published SDK. In a disposable copy, 752 passed after linking the local SDK as in CI. Both runs skipped the two opt-in Wivity Link cases. |
+| `npm --prefix cli test -- tests/installer/proposer.test.ts tests/installer/proposer-tasks.test.ts` | 38 passed under each of `umask 077` and `umask 022`. The skill fixture explicitly sets mode `0640` before checking preservation. |
 | `npm --prefix cli run test:e2e:mcp-bridge` | 8 passed, covering Tasks and conventional MCP clients |
 
 The additional SDK test-source check,
@@ -214,7 +214,7 @@ node cli/tests/scripts/proposer-budget.mjs "$Q/node_modules/@oma3/mpas-cli"
 ```
 
 The local alpha.6 archive's SHA-256 was
-`807b842cf0e4ba9e802a6618025be8122a534dadfc6b529570bc84dc737ab80b`.
+`97ef7f96b1b8da1c98e4bc26baf8169e1a4be6f32826d65ebd11b6cebef5d0c7`.
 The first script uses the installed CLI, Credential Adapters, reference
 relay and Coordination Service. It also runs the generated bridge with
 a separate workflow database. The second uses a recording HTTP endpoint
@@ -257,7 +257,7 @@ variants are listed below.
 | D01 | Offline discovery matched all 44 names, descriptions and full tool definitions in the publisher snapshot. Keyless tests included ungoverned operations, unknown extensions and an empty surface. |
 | D02 | Exact identifiers were required. Unknown tools and changed installs were rejected. Instruction-like descriptions were returned as data. |
 | D03 | Tested implicit and explicit single routes, ambiguous and unknown destinations, and disallowed overrides. The packed CLI sent no Action for an unconfigured Verifier. |
-| D04 | Inline JSON and stdin preserved Unicode and nested objects. Duplicate keys, non-objects, trailing values, schema violations and remote references failed locally. Local references worked with implicit, draft-07 and 2020-12 schemas. |
+| D04 | The packed CLI sent GitHub `get_file_contents` inline and Railway `list_deployments` via stdin. Each signed request reached its Verifier and upstream MCP server with the original arguments. Help retained both schemas. Malformed JSON and non-objects produced no task or request. Tests also covered duplicate keys, unsignable values, omitted arguments, nested fields, default values, external references and downstream tool errors. |
 | D05 | The generated bridge and installed CLI emitted matching execution payloads and bindings. Signed direct and relayed calls used the selected Verifier. Tests verified the proposal signature, canonical hash, audience and retry identity. |
 | D06 | A redirect, invalid response, wrong Verifier and corrupted A2 receipt could not produce a trusted success. The adapter refused stale bindings before upstream execution. |
 
@@ -282,19 +282,35 @@ earlier three-second response in the same invocation.
 
 | Condition | Wall time | Returned status |
 |---|---:|---|
-| Response delayed by 1.5 seconds | 1,996 ms | `completed` |
-| Stalled initial Action | 45,467 ms | `working` |
-| Stalled registration | 45,467 ms | `working` |
-| Stalled Coordination poll | 45,318 ms | `working` |
-| Stalled completed Action | 45,319 ms | `working` |
+| Response delayed by 1.5 seconds | 1,953 ms | `completed` |
+| Stalled initial Action | 45,446 ms | `working` |
+| Stalled registration | 45,435 ms | `working` |
+| Stalled Coordination poll | 45,302 ms | `working` |
+| Stalled completed Action | 45,297 ms | `working` |
 
 | Case | Observed behavior |
 |---|---|
 | E01 | The installed archive used an alternate account and a separate skills path containing spaces. The single active file matched the bundle. The path, preamble, history and offline commands were checked against the real application folder. |
 | E02 | Two independent MCP server processes used stdio and Streamable HTTP. Both auto-authorized and independently approved calls succeeded over both direct and relay paths on each transport. The adapter supplied the upstream credential. The ledger and native results matched the submitted arguments. |
-| E03 | Two Verifiers served one application. Ambiguity, a wrong selector, denial and self-approval produced no unauthorized call. Withheld approval stayed pending. Lost responses and restarts reconciled without duplicate execution. Including bridge controls, recovery, native error and batched approvals, the final fixture recorded 13 stdio and 7 HTTP writes. |
+| E03 | Two Verifiers served one application. Ambiguity, a wrong selector, denial and self-approval produced no unauthorized call. Withheld approval stayed pending. Lost responses and restarts reconciled without duplicate execution. Including the native schema cases, bridge controls, recovery, native error and batched approvals, the final fixture recorded 14 stdio and 8 HTTP writes. |
 | E04 | **Open.** Byte comparison, offline refresh, backup preservation and scripted command sequences passed. No configured agent session loaded the skill or interacted with a human reviewer. |
 | E05 | The affected suites and both bridge client modes passed. The generator and packed installer agreed on unpinned, pinned, repeated equivalent and ambiguous digests. One-sided pins caused no upstream call. No application changes were needed. |
+
+### Native argument regression fixtures
+
+`cli/tests/fixtures/installer/proposer-native-tools.json` preserves the
+names, descriptions and complete input schemas from the GitHub and Railway
+`build-artifacts/tools-list.snapshot.json` files in `oma3dao/mpas-applications`
+at `3c06895f96e3018b5a2273fb64f35171752f2f5f`. They include
+`x-mcp-header` annotations and an `int64` format. The packed test uses
+these definitions with disposable Credential Adapters and MCP servers.
+
+A separate loopback check installed the full application folders. The
+reviewed CLI exited 2 for GitHub and Railway before sending a request.
+The updated archive sent one request per call with the expected application
+DID, tool surface and arguments. The same check passed with Vercel
+`buy_domain` and Cloudflare `pages_deployments_get`, whose schemas include
+`email` and `uuid` formats. No live provider operation was performed.
 
 ### CLI alpha.6 release rehearsal
 

@@ -120,6 +120,12 @@ discovery. With multiple destinations, ask the user which Verifier to use.
 The Credential Adapter handles authorization, credentials and upstream MCP
 execution. The CLI runs without an MCP harness or a Proposer server.
 
+Use the input schema in `help` to prepare the tool arguments. The CLI
+accepts one JSON object and forwards it unchanged, just like the generated
+MCP bridge. Omitting `--json` supplies `{}`. The CLI does not validate
+arguments against the captured schema or fill in defaults. The Verifier
+and upstream tool apply their own checks.
+
 Every accepted call creates a new task. Keep its ID, respect `pollIntervalMs` and run
 `status` to advance it. After lost output, find the task with `tasks`. If the
 match is uncertain, stop. A completed task can contain a tool error or an

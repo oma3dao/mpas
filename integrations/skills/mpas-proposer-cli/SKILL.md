@@ -33,8 +33,10 @@ keys, tokens and upstream credentials out of requests and chat.
 
 ## Propose once
 
-Use a quoted here-document for a single JSON object. Replace the empty
-example with the validated arguments. Omit `--json` for an empty object.
+Use a quoted here-document for a single JSON object. Check the arguments
+against the tool definition before submitting. The CLI forwards the object
+unchanged and leaves native argument validation to the downstream tool.
+Omit `--json` for an empty object.
 
 ```sh
 mpas proposer call "$APP_DID" "$TOOL" --verifier-did "$VERIFIER_DID" --json - <<'JSON'

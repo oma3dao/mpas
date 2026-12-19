@@ -1,7 +1,5 @@
-import { Ajv } from "ajv";
-import { Ajv2020 } from "ajv/dist/2020.js";
 import { buffer } from "node:stream/consumers";
-import { baseUrl, catalog, parseBytes, prepareApplication, type Tool } from "../../proposer/catalog.js";
+import { baseUrl, catalog, parseBytes, prepareApplication } from "../../proposer/catalog.js";
 import { homePaths, requireAccount, resolveHome } from "./account.js";
 import { parseInstallerArgs, type FlagKind } from "./args.js";
 import { say, warn, type InstallerContext } from "./context.js";
@@ -56,7 +54,7 @@ export function parseProposer([command, ...args]: string[]) {
   return { command, ...parsed };
 }
 
-export async function toolArguments(tool: Tool, input: string | undefined) {
+async function toolArguments(input: string | undefined) {
   const args = parseBytes(
     input === "-" ? await buffer(process.stdin) : Buffer.from(input ?? "{}"),
     "tool arguments",
@@ -78,28 +76,7 @@ export async function toolArguments(tool: Tool, input: string | undefined) {
       }
   };
   check(args);
-  const schema = tool.inputSchema;
-  const options = {
-    strictSchema: true,
-    strictTypes: false,
-    strictTuples: false,
-    ownProperties: true,
-    logger: false as const,
-  };
-  const ajv =
-    schema.$schema === "http://json-schema.org/draft-07/schema#" ||
-    schema.$schema === "http://json-schema.org/draft-07/schema"
-      ? new Ajv(options)
-      : new Ajv2020(options);
-  try {
-    // Synchronous compilation only. No remote references, transforms or default values.
-    const validate = ajv.compile(schema);
-    if ("$async" in validate || !validate(args)) throw new Error();
-  } catch {
-    throw usageError(
-      "Tool arguments do not match the installed schema or the schema requires unsupported validation.",
-    );
-  }
+  // Match the MCP bridge. The captured schema is for discovery and tool-surface binding.
   return args;
 }
 
@@ -176,7 +153,7 @@ export async function runProposer(args: string[], ctx: InstallerContext): Promis
   const selected = values.get("--verifier-did");
   const routes = app.destinations.filter((route) => selected === undefined || route.verifierDid === selected);
   if (routes.length !== 1) throw usageError("Choose one configured --verifier-did from mpas proposer apps.");
-  const input = await toolArguments(tool, values.get("--json"));
+  const input = await toolArguments(values.get("--json"));
   const { propose } = await import("../../proposer/tasks.js");
   return output(await propose(paths, account, app, routes[0], tool.name, input));
 }

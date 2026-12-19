@@ -192,6 +192,8 @@ try {
       },
     },
   }));
+  const nativeTools = await json(join(fixtures, "installer/proposer-native-tools.json"));
+  definitions.push(...nativeTools);
   const toolSurface = computeToolSurfaceHash(definitions);
   appPlugin.toolSurface = { hash: toolSurface, toolNames: definitions.map((t) => t.name).sort() };
   const pluginPath = join(root, "plugin.json");
@@ -504,6 +506,41 @@ try {
       console.log("E02", ...reports.at(-1));
     }
   }
+  // The current routes go directly to the two test Verifiers. Check the
+  // signed payload at the HTTP boundary and the arguments received by MCP.
+  const invalidStart = wire.length;
+  const priorTasks = await read("tasks");
+  for (const input of ["{", "[]", "null", '"text"']) {
+    const invalid = await start([
+      "proposer", "call", app, "get_file_contents", "--verifier-did", keys[0].did, "--json", input,
+    ]).done;
+    assert.notEqual(invalid.code, 0);
+  }
+  assert.equal(wire.length, invalidStart);
+  assert.deepEqual(await read("tasks"), priorTasks);
+  for (const [i, name, args] of [
+    [0, "get_file_contents", { owner: "example", repo: "demo", path: "README.md" }],
+    [1, "list_deployments", { limit: 7, environment_id: null }],
+  ]) {
+    assert.deepEqual(await read("help", app, name), nativeTools.find((t) => t.name === name));
+    const before = wire.length;
+    const task = i === 0
+      ? JSON.parse(await cli(["proposer", "call", app, name, "--verifier-did", keys[i].did, "--json", JSON.stringify(args)]))
+      : await call(i, name, args);
+    assert.equal(task.status, "completed");
+    assert.equal(wire.length, before + 1);
+    const { body, signature } = wire[before];
+    assert.ok(signature);
+    assert.deepEqual(body.recipients, [keys[i].did]);
+    assert.deepEqual(body.payload.upstreamBinding.toolSurface, toolSurface);
+    const expected = { name, arguments: args };
+    assert.deepEqual(body.payload.actionPackage.executionPayload, expected);
+    const entries = await effects(i);
+    assert.equal(entries.length, ++counts[i]);
+    assert.deepEqual(entries.at(-1), expected);
+    assert.deepEqual(JSON.parse(task.result.content[0].text), expected);
+  }
+  console.log("D04 GitHub and Railway arguments reached the Verifier and upstream MCP unchanged");
   await call(0, auto, comparison);
   const cliRequest = wire.at(-1).body.payload;
   assert.deepEqual(bridgeRequest.upstreamBinding, cliRequest.upstreamBinding);

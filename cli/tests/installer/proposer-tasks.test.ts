@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { writeFile, readFile } from "node:fs/promises";
 import { computeJsonHash, verifyApproval, KeyManager } from "@oma3/mpas";
 import { ProposerStore } from "../../src/proposer/store.js";
+import type { Tool } from "../../src/proposer/catalog.js";
 import { fixture, verifier, tool } from "./proposer-fixture.js";
 import { mode } from "./helpers.js";
 
@@ -22,6 +23,49 @@ const response = (request: any, overrides: object = {}) =>
 const dbPath = (home: string) => join(home, "workflows/proposer/tasks.db");
 
 describe("CLI workflow durability", () => {
+  it("D04 passes native arguments unchanged and returns downstream tool errors", async () => {
+    const captured: Tool[] = JSON.parse(
+      await readFile(new URL("../fixtures/installer/proposer-native-tools.json", import.meta.url), "utf8"),
+    );
+    const strict = {
+      name: "strict",
+      inputSchema: {
+        type: "object",
+        additionalProperties: false,
+        required: ["id"],
+        properties: {
+          id: { type: "string", format: "uuid" },
+          email: { type: "string", format: "email" },
+          count: { type: "number", default: 12 },
+          remote: { $ref: "https://invalid.example/schema" },
+        },
+      },
+    };
+    const { add, app, cli, surface } = await fixture([...captured, strict, tool]);
+    expect((await add()).exitCode).toBe(0);
+    const requests = vi.fn(async (_url, init) => response(JSON.parse(init.body)));
+    vi.stubGlobal("fetch", requests);
+    for (const definition of [...captured, strict])
+      expect(JSON.parse((await cli("help", app, definition.name)).stdout)).toEqual(definition);
+    const calls = [
+      { name: "get_file_contents", args: { owner: "example", repo: "demo", path: "README.md" } },
+      { name: "list_deployments", args: { limit: 7, environment_id: null } },
+      { name: tool.name, args: { data: 42, extra: true } },
+      { name: strict.name, args: { count: "02", extra: [false, null, { text: "☀ $(false)" }] } },
+      { name: strict.name },
+    ];
+    for (const { name, args } of calls) {
+      const flags = args === undefined ? [] : ["--json", JSON.stringify(args)];
+      const call = await cli("call", app, name, ...flags);
+      expect(call.exitCode, call.stderr).toBe(0);
+      expect(JSON.parse(call.stdout).result).toEqual(native);
+      const { payload } = JSON.parse(requests.mock.calls.at(-1)![1].body);
+      expect(payload.actionPackage.executionPayload).toEqual({ name, arguments: args ?? {} });
+      expect(payload.upstreamBinding.toolSurface).toEqual(surface.toolSurface);
+    }
+    expect(requests).toHaveBeenCalledTimes(calls.length);
+  });
+
   it("D03–05 T01–03 commits before submission and returns the native result", async () => {
     const { home, cli, app, add } = await fixture();
     expect((await add()).exitCode).toBe(0);

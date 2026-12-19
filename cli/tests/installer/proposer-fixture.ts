@@ -2,6 +2,7 @@ import { computeToolSurfaceHash } from "@oma3/mpas";
 import { realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { vi } from "vitest";
+import type { Tool } from "../../src/proposer/catalog.js";
 import { fixturePluginPath, initAccount, readJson, run, tempDir, testDeps } from "./helpers.js";
 export const verifier = "did:web:one.example";
 export const source = "https://example.org/app";
@@ -13,7 +14,7 @@ export const tool = {
   "x-example": [1, 2],
 };
 
-export async function fixture(tools = [tool]) {
+export async function fixture(tools: Tool[] = [tool]) {
   const home = await realpath(await initAccount("proposer", ["--verifier-did", verifier]));
   const folder = join(await realpath(await tempDir()), "agent skills");
   const dir = join(folder, "mpas-proposer-cli");

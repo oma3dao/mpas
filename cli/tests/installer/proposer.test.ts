@@ -1,7 +1,7 @@
 import { computeJsonHash, loadPlugin } from "@oma3/mpas";
 import { PLUGIN_RESOURCE_LIMITS } from "@oma3/mpas/plugin-loader";
 import { symlinkSync, unlinkSync, writeFileSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { mode, readJson, run, snapshot, tempDir } from "./helpers.js";
@@ -198,7 +198,7 @@ describe("Proposer installation and discovery", () => {
       if (tools.length) expect(JSON.parse((await cli("help", app, "native")).stdout)).toEqual(tool);
       expect((await cli("help", "app")).exitCode).not.toBe(0);
       for (const flags of [
-        ["--json", '{"data":1}'],
+        ["--json", '{"data":}'],
         ["--json", '{"data":"x","data":"y"}'],
         ["--json", "[]"],
         ["--task-id", "x"],
@@ -326,29 +326,16 @@ it("I12 preserves active bytes and history on backup, application and final-mark
   expect((await add("--replace-config")).exitCode).toBe(0);
 });
 
-it("D04 accepts local references across dialects and rejects unsupported or lossy input", async () => {
-  const { toolArguments } = await import("../../src/cli/installer/proposer.js");
-  for (const dialect of [
-    undefined,
-    "http://json-schema.org/draft-07/schema#",
-    "https://json-schema.org/draft/2020-12/schema",
+it("D04 rejects malformed, duplicate, non-object and unsignable arguments before creating a task", async () => {
+  const { cli, app, add } = await fixture();
+  expect((await add()).exitCode).toBe(0);
+  for (const value of [
+    "{", "{} {}", '{"outer":{"a":1,"\\u0061":2}}', "[]", "true", "null", "1", '"text"',
+    '{"n":1e400}', '{"key":"\\ud800"}', '{"\\udfff":1}',
   ]) {
-    const schema = {
-      type: "object",
-      ...(dialect ? { $schema: dialect } : {}),
-      definitions: { word: { type: "string" } },
-      properties: { n: { type: "number", default: 12 }, text: { $ref: "#/definitions/word" } },
-    };
-    const definition = { ...tool, inputSchema: schema };
-    expect(await toolArguments(definition, undefined)).toEqual({});
-    expect(await toolArguments(definition, '{"text":"☀"}')).toEqual({ text: "☀" });
-    for (const value of ['{"n":"2"}', "{} {}", '{"outer":{"a":1,"\\u0061":2}}', "true", "null", '{"n":1e400}']) {
-      await expect(toolArguments(definition, value)).rejects.toThrow();
-    }
+    expect((await cli("call", app, tool.name, "--json", value)).exitCode, value).not.toBe(0);
   }
-  await expect(
-    toolArguments({ ...tool, inputSchema: { type: "object", $ref: "https://invalid.example/schema" } }, "{}"),
-  ).rejects.toThrow();
+  expect(JSON.parse((await cli("tasks")).stdout)).toEqual([]);
 });
 
 it("I02 I03 I04 excludes the executable from pins, rejects insecure and incomplete sources", async () => {
@@ -415,7 +402,10 @@ it("I08–11 isolates the selected skills directory for every install mode and t
         bundle = Buffer.concat([bundle, Buffer.from("\nVersion two\n")]);
         await writeFile(join(deps.skillsDir, "mpas-proposer-cli/SKILL.md"), bundle);
       }
-      if (target !== "absent") await writeFile(active, target === "identical" ? bundle : "prior", { mode: 0o640 });
+      if (target !== "absent") {
+        await writeFile(active, target === "identical" ? bundle : "prior");
+        await chmod(active, 0o640);
+      }
       const second = operation === "second app";
       if (second) plugin.applicationDid = "did:web:second.example";
       const replace = operation === "replacement";
