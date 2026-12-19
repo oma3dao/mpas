@@ -105,6 +105,15 @@ describe("VerifierRelayWorker", () => {
     });
   });
 
+  it.each([[maintainer], [verifier, maintainer], [verifier, verifier]])("refuses an invalid delivery before advancing the cursor (%s)", async (...recipients) => {
+    const envelope = await actionRequestEnvelope();
+    const processAction = vi.fn(async () => actionResponse(envelope));
+    const worker = await createWorker(new FakeCoordinationClient({ ...envelope, recipients }), new MemoryStateStore(), processAction);
+    await expect(worker.pollNow()).rejects.toThrow();
+    expect(processAction).not.toHaveBeenCalled();
+    expect(worker.getCursor()).toBeUndefined();
+  });
+
   it("polls an addressed Action, returns its response to the Proposer, and advances the cursor", async () => {
     const requestEnvelope = await actionRequestEnvelope();
     const store = new MemoryStateStore();

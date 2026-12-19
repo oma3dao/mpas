@@ -36,7 +36,7 @@ import type { CredentialRequirement, GeneratedPlugin, McpToolDefinition, Upstrea
 
 export const GENERATOR_VERSION = "0.2.0";
 // Keep generated packages installable while the local SDK is under development.
-const BRIDGE_SDK_VERSION = "0.1.0-alpha.16";
+const BRIDGE_SDK_VERSION = "0.1.0-alpha.17";
 
 export interface OrgConfig {
   publisher: {

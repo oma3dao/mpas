@@ -59,12 +59,12 @@ describe("Phase 0: package and bundled inputs", () => {
     }
   });
 
-  it("copies both role skills byte-identically, and no registry", async () => {
+  it("copies all role skills byte-identically, and no registry", async () => {
     const outDir = await mkdtemp(join(tmpdir(), "mpas-bundle-"));
     await bundleAssets({ repoRoot, outDir });
     expect((await readdir(outDir)).sort()).toEqual(["skills"]);
 
-    for (const skill of ["mpas-proposer", "mpas-maintainer"]) {
+    for (const skill of ["mpas-proposer", "mpas-maintainer", "mpas-proposer-cli"]) {
       const source = join(repoRoot, "integrations", "skills", skill);
       const files = await listFiles(source);
       expect(await listFiles(join(outDir, "skills", skill))).toEqual(files);

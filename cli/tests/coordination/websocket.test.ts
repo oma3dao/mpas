@@ -18,13 +18,13 @@ afterEach(async () => {
 describe("Relay and Coordination WebSocket notifications", () => {
   it("uses a one-use relay-bound ticket and notifies immediately when relay work exists", async () => {
     const pkg = JSON.parse(await readFile(`${fixtures}/core/insufficient-approvals.json`, "utf8")) as ActionPackage;
-    const store = new CoordinationStore();
+    const store = new CoordinationStore({ now: Date.parse("2026-06-05T19:00:00Z") });
     store.beginRelayedAction(buildDeliveryEnvelope({
       sender: pkg.actionEnvelope.proposer.did,
       recipients: [verifier],
       payload: { version: "1", type: "ActionRequest", actionPackage: pkg },
-    }), verifier);
-    const app = createCoordinationApiServer({ store, designatedVerifierDid: verifier });
+    }));
+    const app = createCoordinationApiServer({ store, relayEnabled: true });
     apps.add(app);
     const address = await app.listen({ host: "127.0.0.1", port: 0 });
 

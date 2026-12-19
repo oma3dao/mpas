@@ -23,7 +23,7 @@ The CLI depends on `@oma3/mpas`. Two development modes are supported:
    tests and prints the installed SDK version:
 
    ```text
-   MPAS SDK: published package 0.1.0-alpha.16 — skipping local SDK integration tests
+   MPAS SDK: published package 0.1.0-alpha.17 — skipping local SDK integration tests
    ```
 
 2. **Local SDK checkout.** When changing the SDK, build it and link it into the

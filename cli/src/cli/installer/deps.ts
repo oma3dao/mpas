@@ -33,7 +33,7 @@ export interface InstallerDependencies {
   /** Version of the running `@oma3/mpas-cli` package. */
   packageVersion: string;
   skillsDir: string;
-  fetchBytes: (url: string) => Promise<Uint8Array>;
+  fetchBytes: (url: string, redirect?: "error") => Promise<Uint8Array>;
   npmVersionExists: (packageName: string, version: string) => Promise<boolean>;
   /** This process's id, recorded in the home's lock file. */
   pid: number;
@@ -78,11 +78,11 @@ export function defaultInstallerDependencies(): InstallerDependencies {
     startedViaNpx: mpasScriptPath.split(/[\\/]/).includes("_npx"),
     packageVersion: packageJson.version,
     skillsDir: assets.skillsDir,
-    fetchBytes: async (url) => {
+    fetchBytes: async (url, redirect) => {
       const { protocol, hostname } = new URL(url);
       const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(hostname);
       if (protocol !== "https:" && !(protocol === "http:" && loopback)) throw new Error(`Refusing to download over a non-https URL: ${url}`);
-      const response = await fetch(url, { redirect: "follow" });
+      const response = await fetch(url, { redirect: redirect ?? "follow" });
       if (!response.ok) throw new Error(`Download failed (${response.status}): ${url}`);
       return new Uint8Array(await response.arrayBuffer());
     },

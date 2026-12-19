@@ -1,4 +1,5 @@
-import { readApprovalRequirements } from "@oma3/mpas";
+import { AUTH_DISABLED, AUTH_FAILED, resolveAuthOptions, authenticateRequest, claimNonce,
+  replySignatureInvalid, replyPermissionDenied, type HttpAuthOptions } from "../core/http-auth.js";
 import Fastify, {
   type FastifyInstance,
   type FastifyReply,
@@ -6,13 +7,9 @@ import Fastify, {
   type RouteHandlerMethod,
 } from "fastify";
 import {
-  InMemoryNonceStore,
-  isValidMpasAudienceOrigin,
-  MPAS_MAX_SIGNATURE_LIFETIME_SECONDS,
+  readApprovalRequirements,
   strictJsonParse,
-  verifyMpasRfc9421,
-  type MpasAuthSuccess,
-  type NonceStore,
+  verifyExecutionReceipt,
   type Did,
 } from "@oma3/mpas";
 import { CoordinationStore, MpasServiceError, decodeApprovalSignerDid } from "./store.js";
@@ -41,21 +38,15 @@ export interface CoordinationHttpEndpointOptions {
   store?: CoordinationStore;
   traceLogger?: TraceLogger;
   auth?: CoordinationAuthOptions;
-  designatedVerifierDid?: Did;
+  relayEnabled?: boolean;
+  authorizedReviewerDids?: readonly Did[];
   authorizedRecipientDids?: readonly Did[];
   notificationOrigin?: string;
   /** Demo relay wait bound. Production services should configure this operationally. */
   relayResponseWaitMs?: number;
 }
 
-export interface CoordinationAuthOptions {
-  enforcement?: boolean;
-  audiences?: readonly string[];
-  clockSkewSeconds?: number;
-  signatureLifetimeSeconds?: number;
-  nonceStore?: NonceStore;
-  now?: () => Date;
-}
+export type CoordinationAuthOptions = HttpAuthOptions;
 
 export function createCoordinationApiServer(options: CoordinationHttpEndpointOptions = {}): FastifyInstance {
   const auth = resolveAuthOptions(options.auth);
@@ -86,7 +77,11 @@ export function createCoordinationApiServer(options: CoordinationHttpEndpointOpt
     throw new Error("relayResponseWaitMs must be a positive number.");
   }
   const authorizedRecipients = new Set(options.authorizedRecipientDids ?? []);
-  if (options.designatedVerifierDid) authorizedRecipients.add(options.designatedVerifierDid);
+  // Enforcing deployments must authorize reviewers independently. The
+  // existing unenforced local harness can still run without an allowlist.
+  const reviewers = auth.enforcement || options.authorizedReviewerDids
+    ? new Set(options.authorizedReviewerDids ?? [])
+    : undefined;
   app.addHook("onClose", async () => {
     await Promise.all([coordinationNotificationHub.close(), relayNotificationHub.close()]);
   });
@@ -117,26 +112,23 @@ export function createCoordinationApiServer(options: CoordinationHttpEndpointOpt
     try {
       const authenticated = await authenticateRequest(request, reply, rawBodies, auth);
       if (authenticated === AUTH_FAILED) return reply;
-      if (!options.designatedVerifierDid) {
+      if (!options.relayEnabled) {
         return reply.code(503).send({
           version: "1",
           type: "MpasHttpError",
-          error: { code: "policy_unavailable", message: "No designated Verifier DID is configured." },
+          error: { code: "policy_unavailable", message: "Action Relay is disabled." },
         });
       }
-      const body = validateRelayedActionRequest(request.body, options.designatedVerifierDid);
+      const body = validateRelayedActionRequest(request.body);
       if (authenticated !== AUTH_DISABLED && authenticated.did !== body.sender) return replyPermissionDenied(reply);
-      if (body.recipients.some((did) => !authorizedRecipients.has(did))) {
-        return replyPermissionDenied(reply);
-      }
       const idempotencyKey = effectiveIdempotencyKey(body.payload.idempotencyKey, request.headers["idempotency-key"]);
-      store.validateRelayedAction(body, options.designatedVerifierDid);
+      store.validateRelayedAction(body);
       if (authenticated !== AUTH_DISABLED && !(await claimNonce(auth.nonceStore, authenticated))) {
         return replySignatureInvalid(reply);
       }
 
       const response = store.runIdempotent("relay", body.sender, idempotencyKey, body, async () => {
-        const pending = store.beginRelayedAction(body, options.designatedVerifierDid!);
+        const pending = store.beginRelayedAction(body);
         if (pending.created) relayNotificationHub.notify(body.recipients);
         return pending.response;
       });
@@ -157,7 +149,10 @@ export function createCoordinationApiServer(options: CoordinationHttpEndpointOpt
           (authenticated.did !== body.sender || authenticated.did !== body.payload.verifier?.did)) {
         return replyPermissionDenied(reply);
       }
-      store.validateResponseDelivery(body, authorizedRecipients);
+      const pkg = store.validateResponseDelivery(body, authorizedRecipients);
+      if (body.payload.executionReceipt && !await verifyExecutionReceipt(body.payload.executionReceipt, {
+        verifier: { did: body.sender }, actionEnvelope: pkg.actionEnvelope, executionPayload: pkg.executionPayload,
+      })) throw new MpasServiceError(400, "INVALID_REQUEST", "Receipt does not match the addressed Action.");
       if (authenticated !== AUTH_DISABLED && !(await claimNonce(auth.nonceStore, authenticated))) {
         return replySignatureInvalid(reply);
       }
@@ -245,6 +240,9 @@ export function createCoordinationApiServer(options: CoordinationHttpEndpointOpt
       }
 
       store.validateCreateWorkflow(body);
+      if (reviewers && reviewCandidates(body).some(did => !reviewers.has(did))) {
+        return replyPermissionDenied(reply);
+      }
       if (authenticated !== AUTH_DISABLED && !(await claimNonce(auth.nonceStore, authenticated))) {
         return replySignatureInvalid(reply);
       }
@@ -261,7 +259,7 @@ export function createCoordinationApiServer(options: CoordinationHttpEndpointOpt
         () => store.createWorkflow(body),
       );
       reply.code(result.created ? 201 : 200);
-      if (result.created) coordinationNotificationHub.notify(coordinationRecipients(body));
+      if (result.created) coordinationNotificationHub.notify([proposerDid, ...reviewCandidates(body)]);
 
       trace.emit("state_transition", {
         result: result.created ? "created" : "existing",
@@ -414,111 +412,6 @@ export function createCoordinationApiServer(options: CoordinationHttpEndpointOpt
   return app;
 }
 
-const AUTH_DISABLED = Symbol("auth-disabled");
-const AUTH_FAILED = Symbol("auth-failed");
-
-interface ResolvedAuthOptions {
-  enforcement: boolean;
-  audiences: readonly string[];
-  clockSkewSeconds: number;
-  signatureLifetimeSeconds: number;
-  nonceStore: NonceStore;
-  now: () => Date;
-}
-
-function resolveAuthOptions(options: CoordinationAuthOptions = {}): ResolvedAuthOptions {
-  const enforcement = options.enforcement ?? false;
-  const audiences = options.audiences ?? [];
-  const clockSkewSeconds = options.clockSkewSeconds ?? 30;
-  const signatureLifetimeSeconds = options.signatureLifetimeSeconds ?? MPAS_MAX_SIGNATURE_LIFETIME_SECONDS;
-  const now = options.now ?? (() => new Date());
-
-  if (!Number.isInteger(clockSkewSeconds) || clockSkewSeconds < 0) {
-    throw new Error("Coordination authentication clockSkewSeconds must be a non-negative integer.");
-  }
-  if (
-    !Number.isInteger(signatureLifetimeSeconds) ||
-    signatureLifetimeSeconds <= 0 ||
-    signatureLifetimeSeconds > MPAS_MAX_SIGNATURE_LIFETIME_SECONDS
-  ) {
-    throw new Error(
-      `Coordination authentication signatureLifetimeSeconds must be from 1 to ${MPAS_MAX_SIGNATURE_LIFETIME_SECONDS}.`,
-    );
-  }
-  if (enforcement && (audiences.length === 0 || audiences.some((value) => !isValidMpasAudienceOrigin(value)))) {
-    throw new Error("Coordination authentication enforcement requires a non-empty set of valid canonical audience origins.");
-  }
-
-  return {
-    enforcement,
-    audiences: [...new Set(audiences)],
-    clockSkewSeconds,
-    signatureLifetimeSeconds,
-    nonceStore: options.nonceStore ?? new InMemoryNonceStore(() => now().getTime()),
-    now,
-  };
-}
-
-async function authenticateRequest(
-  request: FastifyRequest,
-  reply: FastifyReply,
-  rawBodies: WeakMap<object, Buffer>,
-  auth: ResolvedAuthOptions,
-): Promise<MpasAuthSuccess | typeof AUTH_DISABLED | typeof AUTH_FAILED> {
-  if (!auth.enforcement) return AUTH_DISABLED;
-  const body = rawBodies.get(request) ?? Buffer.alloc(0);
-
-  const result = await verifyMpasRfc9421({
-    method: request.method,
-    path: request.url,
-    headers: request.headers,
-    body,
-    audiences: auth.audiences,
-    now: auth.now(),
-    clockSkewSeconds: auth.clockSkewSeconds,
-    maxLifetimeSeconds: auth.signatureLifetimeSeconds,
-  });
-
-  if (!result.ok) {
-    reply.code(result.status).send({
-      version: "1",
-      type: "MpasHttpError",
-      error: {
-        code: result.code,
-        message:
-          result.code === "authentication_required"
-            ? "Authentication is required."
-            : result.code === "artifact_hash_mismatch"
-              ? "Request body digest does not match."
-              : "Signature verification failed.",
-      },
-    });
-    return AUTH_FAILED;
-  }
-
-  return result;
-}
-
-async function claimNonce(store: NonceStore, authenticated: MpasAuthSuccess): Promise<boolean> {
-  return store.claim(authenticated.did, authenticated.nonce, authenticated.expiresAt);
-}
-
-function replySignatureInvalid(reply: FastifyReply): FastifyReply {
-  return reply.code(401).send({
-    version: "1",
-    type: "MpasHttpError",
-    error: { code: "signature_invalid", message: "Signature verification failed." },
-  });
-}
-
-function replyPermissionDenied(reply: FastifyReply): FastifyReply {
-  return reply.code(403).send({
-    version: "1",
-    type: "MpasHttpError",
-    error: { code: "permission_denied", message: "The authenticated identity is not permitted for this request." },
-  });
-}
-
 function replyStoreError(reply: FastifyReply, error: unknown) {
   if (error instanceof MpasServiceError) {
     reply.code(error.statusCode);
@@ -557,11 +450,8 @@ function waitForRelayedResponse<T>(response: Promise<T>, timeoutMs: number): Pro
   });
 }
 
-function coordinationRecipients(body: CoordinationActionRequest): Did[] {
-  return [...new Set([
-    body.actionPackage.actionEnvelope.proposer.did,
-    ...readApprovalRequirements(body.authorizationRequirements.approvalRequirements).eligibleSigners,
-  ])];
+function reviewCandidates(body: CoordinationActionRequest): Did[] {
+  return readApprovalRequirements(body.authorizationRequirements.approvalRequirements).eligibleSigners;
 }
 
 function notificationWebSocketUrl(origin: string, path: "/mpas/v1/relay/ws" | "/mpas/v1/coordination/ws"): string {

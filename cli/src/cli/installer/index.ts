@@ -1,3 +1,4 @@
+import { runProposer, parseProposer } from "./proposer.js";
 import { existsSync } from "node:fs";
 import type { CliIo, CliResult } from "../index.js";
 import { homePaths, resolveHome } from "./account.js";
@@ -7,7 +8,7 @@ import { defaultInstallerDependencies, type InstallerDependencies } from "./deps
 import { InstallerError, usageError } from "./errors.js";
 import { runInit } from "./init.js";
 import { runKeyRotate } from "./key-rotate.js";
-import { acquireHomeLock } from "./lock.js";
+import { acquireHomeLock, HomeBusy, registerReader } from "./lock.js";
 import { runMcpAdd } from "./mcp-add.js";
 import { runSigner } from "./signer.js";
 import { recoverInterruptedUpdate } from "./txn.js";
@@ -17,7 +18,7 @@ export type { InstallerDependencies } from "./deps.js";
 
 type InstallerCommand = (args: string[], ctx: InstallerContext) => Promise<number>;
 
-const INSTALLER_ROOTS = new Set(["init", "config", "key", "mcp", "signer"]);
+const INSTALLER_ROOTS = new Set(["init", "config", "key", "mcp", "signer", "proposer"]);
 const LEGACY_VALIDATE_FLAGS = ["--config-dir", "--credential-dir", "--bridge-dir"];
 
 function flagValue(args: string[], flag: string): string | undefined {
@@ -32,6 +33,7 @@ function flagValue(args: string[], flag: string): string | undefined {
 /** Returns the installer command for these arguments, or undefined when another CLI command handles them. */
 function selectCommand(args: string[], deps: InstallerDependencies): { command: InstallerCommand; rest: string[] } | undefined {
   const [first, second] = args;
+  if (first === "proposer") return { command: runProposer, rest: args.slice(1) };
   if (first === "init") return { command: runInit, rest: args.slice(1) };
   if (first === "signer") return { command: runSigner, rest: args.slice(1) };
   if (first === "key" && second === "rotate") return { command: runKeyRotate, rest: args.slice(2) };
@@ -49,7 +51,7 @@ function selectCommand(args: string[], deps: InstallerDependencies): { command: 
 
 /**
  * Runs `mpas init`, `mpas config`, `mpas config validate`, `mpas key rotate`,
- * `mpas mcp add`, and `mpas signer`. Returns undefined for every other command.
+ * `mpas mcp add`, `mpas proposer`, and `mpas signer`. Returns undefined for every other command.
  */
 export async function runInstallerCommand(
   args: string[],
@@ -65,15 +67,26 @@ export async function runInstallerCommand(
     const selected = selectCommand(args, deps);
     if (!selected) return undefined;
     const ctx = createContext(deps, io);
-    // One command at a time per home. A home that does not exist yet has nothing to protect, except from init.
-    if (selected.command === runInit || existsSync(paths.home)) {
-      release = await acquireHomeLock(paths, deps);
+    const proposer = selected.command === runProposer ? parseProposer(selected.rest) : undefined;
+    const usage = proposer?.command === "help" && proposer.positionals.length === 0;
+    if (!usage && (selected.command === runInit || existsSync(paths.home))) {
+      const shared = proposer !== undefined && proposer.command !== "add";
+      release = await acquireHomeLock(paths, deps, shared);
       const recovered = await recoverInterruptedUpdate(paths);
       if (recovered) io.stderr.write(`Note: ${recovered}\n`);
+      if (shared) {
+        const unlock = release;
+        release = await registerReader(paths, deps);
+        await unlock();
+      }
     }
     return { exitCode: await selected.command(selected.rest, ctx) };
   } catch (error) {
-    io.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
+    const message = args[0] === "proposer" && !(error instanceof InstallerError)
+      ? "Proposer command failed. Check the installation, permissions and account. Use mpas proposer tasks to reconcile interrupted work."
+      : error instanceof Error ? error.message : String(error);
+    const refusedCall = error instanceof HomeBusy && args[0] === "proposer" && args[1] === "call";
+    io.stderr.write(`${message}${refusedCall ? " No task was created. No request was sent." : ""}\n`);
     return { exitCode: error instanceof InstallerError ? error.exitCode : 1 };
   } finally {
     await release?.();

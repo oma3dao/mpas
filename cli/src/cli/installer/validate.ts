@@ -1,3 +1,4 @@
+import { inspectCatalog } from "../../proposer/catalog.js";
 import { copyFile, mkdtemp, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
@@ -43,7 +44,19 @@ export async function runValidate(args: string[], ctx: InstallerContext): Promis
   say(ctx, `Checking ${paths.home}`);
   await checkKey(paths, account, report);
   if (account.roles.includes("maintainer") && !app) await checkSignerConfig(paths, account, report);
-  if (account.roles.includes("proposer")) await checkBridges(paths, account, app, report, ctx);
+  if (account.roles.includes("proposer")) {
+    await checkBridges(paths, account, app, report, ctx);
+    try {
+      for (const entry of await inspectCatalog(paths, account)) {
+        if (app && entry.name !== app) continue;
+        report.matched++;
+        if (entry.problem) report.fail(entry.name, entry.problem);
+        else report.ok("Proposer CLI " + entry.name);
+      }
+    } catch (error) {
+      report.fail(paths.home, error instanceof Error ? error.message : "Invalid CLI installation.");
+    }
+  }
   if (account.roles.includes("verifier")) await checkDeploymentConfigs(paths, app, report, ctx);
   if (app !== undefined && report.matched === 0) {
     report.fail(paths.home, `no bridge or deployment config is named ${app}, so nothing was checked`);

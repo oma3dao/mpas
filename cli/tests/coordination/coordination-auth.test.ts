@@ -429,11 +429,14 @@ describe("coordination RFC 9421 authentication", () => {
   });
 });
 
+const authorizedReviewerDids = [(await fixtureKey("maintainer-a")).did, (await fixtureKey("maintainer-b")).did];
+
 function createApp(auth: Partial<CoordinationAuthOptions> = {}, traceLogger?: TraceLogger) {
   const app = createCoordinationApiServer({
     store: new CoordinationStore({ now: FIXTURE_NOW }),
     traceLogger,
-    designatedVerifierDid: "did:web:adapter.local" as Did,
+    authorizedReviewerDids,
+    relayEnabled: true,
     auth: {
       enforcement: true,
       audiences: [AUDIENCE],
@@ -564,3 +567,134 @@ async function fixtureKey(label: "proposer" | "maintainer-a" | "maintainer-b" | 
 async function readJson<T>(fixture: string): Promise<T> {
   return JSON.parse(await readFile(join(process.cwd(), "tests", "fixtures", fixture), "utf8")) as T;
 }
+
+it("R02/R04 checks recipient, sender, audience, hashes, expiry and response authority before consuming nonces", async () => {
+  const store = new CoordinationStore({ now: FIXTURE_NOW });
+  const { signer: p } = await fixtureSigner("proposer");
+  const { signer: v } = await fixtureSigner("adapter");
+  const { signer: other } = await fixtureSigner("maintainer-a");
+  const app = createCoordinationApiServer({
+    store,
+    relayEnabled: true,
+    relayResponseWaitMs: 12,
+    authorizedRecipientDids: [other.did],
+    auth: { enforcement: true, audiences: [AUDIENCE], now: () => NOW },
+  });
+  apps.add(app);
+  const { actionPackage } = await coordinationActionRequest();
+  const path = "/mpas/v1/verifier/action";
+  const body = {
+    version: "1",
+    type: "DeliveryEnvelope",
+    createdAt: CREATED.toISOString(),
+    sender: p.did,
+    recipients: [v.did],
+    payload: { version: "1", type: "ActionRequest", actionPackage, idempotencyKey: "signed-retry" },
+  };
+  const nonce = "one-nonce-used-only-once";
+  const submit = (payload: object) => signedInject(app, path, payload, p, nonce);
+  for (const recipients of [[], [v.did, v.did], [other.did, v.did]])
+    expect((await submit({ ...body, recipients })).statusCode).toBe(400);
+  const changed = await buildSignedRequest(path, body, p, nonce);
+  expect((await app.inject({ ...changed, payload: changed.payload + " " })).statusCode).toBe(400);
+  expect((await signedInject(app, path, body, other, nonce)).statusCode).toBe(403);
+  expect((await signedInject(app, path, body, p, nonce, "https://other.example")).statusCode).toBe(401);
+  expect((await submit({ ...body, expiresAt: EXPIRES.toISOString() })).statusCode).toBe(400);
+  const bad = structuredClone(body);
+  bad.payload.actionPackage.executionPayload = {};
+  expect((await submit(bad)).statusCode).toBe(400);
+  expect(store.routingAudit()).toHaveLength(0);
+  expect((await submit(body)).statusCode).toBe(503);
+  expect((await submit(body)).statusCode).toBe(401);
+  expect((await signedInject(app, path, { ...body, recipients: [other.did] }, p)).statusCode).toBe(409);
+  expect(store.pollDeliveries(v.did).deliveries).toHaveLength(1);
+  expect(store.pollDeliveries(other.did).deliveries).toHaveLength(0);
+  const response = {
+    version: "1",
+    type: "ActionResponse",
+    verifier: { did: v.did },
+    result: "executed",
+    actionEnvelopeHash: computeJsonHash(actionPackage.actionEnvelope),
+  };
+  const delivery = { ...body, sender: v.did, recipients: [p.did, other.did], payload: response };
+  const deliver = (payload: object, signer = v, n?: string) =>
+    signedInject(app, "/mpas/v1/relay/delivery", payload, signer, n);
+  expect((await deliver(delivery, other)).statusCode).toBe(403);
+  expect(
+    (
+      await deliver(
+        { ...delivery, sender: other.did, payload: { ...response, verifier: { did: other.did } } },
+        other
+      )
+    ).statusCode
+  ).toBe(403);
+  expect(
+    (await deliver({ ...delivery, payload: { ...response, actionEnvelopeHash: computeJsonHash({}) } }, v, nonce))
+      .statusCode
+  ).toBe(404);
+  expect((await deliver(delivery, v, nonce)).statusCode).toBe(200);
+  expect((await signedInject(app, path, body, p)).json()).toEqual(response);
+  expect((await deliver(delivery)).statusCode).toBe(200);
+  for (const did of [p.did, other.did]) {
+    const page = store.pollDeliveries(did);
+    expect(page.deliveries).toHaveLength(2);
+    expect(store.pollDeliveries(did, page.nextCursor).deliveries).toEqual([]);
+    expect(store.pollDeliveries(did)).toEqual(page);
+  }
+  expect(store.routingAudit().filter((entry) => entry.purpose === "initialAction")).toHaveLength(1);
+});
+
+it("R06 discloses only to authorized named threshold and override reviewers", async () => {
+  const { signer: p } = await fixtureSigner("proposer");
+  const { signer: a } = await fixtureSigner("maintainer-a");
+  const { signer: b } = await fixtureSigner("maintainer-b");
+  const { signer: other } = await fixtureSigner("adapter");
+  const store = new CoordinationStore({ now: FIXTURE_NOW });
+  const app = createCoordinationApiServer({
+    store,
+    relayEnabled: true,
+    authorizedReviewerDids: [a.did, b.did],
+    auth: { enforcement: true, audiences: [AUDIENCE], now: () => NOW },
+  });
+  apps.add(app);
+  const workflow = await coordinationActionRequest();
+  const requirements = workflow.authorizationRequirements.approvalRequirements;
+  requirements.anyOf = [{ type: "threshold", threshold: 1, eligibleSigners: [a.did] }];
+  requirements.overrideSigners = [{ signer: other.did, permissions: ["approve"] }];
+  const create = () =>
+    signedInject(app, "/mpas/v1/coordination/workflow", workflow, p, "review-authorization-nonce");
+  const reviews = async (s: KeyManager) =>
+    (await signedInject(app, "/mpas/v1/coordination/poll", pollRequest(s.did), s)).json().approvalRequests;
+  expect((await create()).statusCode).toBe(403);
+  for (const signer of [a, b, other]) expect(await reviews(signer)).toEqual([]);
+  requirements.overrideSigners = [{ signer: b.did, permissions: ["approve"] }];
+  const threshold = { type: "threshold" as const, threshold: 1, eligibleSigners: [other.did] };
+  requirements.anyOf = [{ type: "allOf", requirements: [threshold] }];
+  expect((await create()).statusCode).toBe(403);
+  for (const signer of [a, b, other]) expect(await reviews(signer)).toEqual([]);
+  threshold.eligibleSigners = [a.did];
+  expect((await create()).statusCode).toBe(201);
+  for (const signer of [a, b]) {
+    const [review] = await reviews(signer);
+    expect(review.signerReviewSet.authorizationRequirements).toEqual(workflow.authorizationRequirements);
+  }
+  expect(await reviews(other)).toEqual([]);
+  expect(store.routingAudit()).toEqual([]);
+});
+
+it("R06 denies review by default on an enforcing service, even for an authorized relay copy", async () => {
+  const { signer: p } = await fixtureSigner("proposer");
+  const { signer: a } = await fixtureSigner("maintainer-a");
+  const app = createCoordinationApiServer({
+    store: new CoordinationStore({ now: FIXTURE_NOW }),
+    relayEnabled: true,
+    authorizedRecipientDids: [a.did],
+    auth: { enforcement: true, audiences: [AUDIENCE], now: () => NOW },
+  });
+  apps.add(app);
+  const request = await coordinationActionRequest();
+  expect((await signedInject(app, "/mpas/v1/coordination/workflow", request, p)).statusCode).toBe(403);
+  expect(
+    (await signedInject(app, "/mpas/v1/coordination/poll", pollRequest(a.did), a)).json().approvalRequests
+  ).toEqual([]);
+});

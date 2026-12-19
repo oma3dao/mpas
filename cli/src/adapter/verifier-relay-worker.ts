@@ -301,7 +301,8 @@ export class VerifierRelayWorker {
         cause: error,
       });
     }
-    if (!envelope.recipients.includes(this.verifierDid)) {
+    if (envelope.recipients.length !== 1 || envelope.recipients[0] !== this.verifierDid ||
+        envelope.sender !== envelope.payload.actionPackage.actionEnvelope.proposer.did) {
       throw new ActionRelayResponseError("Polled Action request does not address this Verifier DID.");
     }
     if (isDeliveryEnvelopeExpired(envelope, this.now())) return;

@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import { type Account, exists, homePaths, type HomePaths, parseMode, readJsonFile, requireAccount, resolveHome } from "./account.js";
 import { parseInstallerArgs } from "./args.js";
 import { type InstallerContext, printSettings, say } from "./context.js";
@@ -102,6 +103,9 @@ async function applySettings(ctx: InstallerContext, paths: HomePaths, account: A
   assertManagedConfigs(paths, account, rewritten, ctx.deps);
   await commitChanges(paths, files, ctx.deps);
 
+  if (changed.some(key=>key !== "verifierMode") && await exists(join(paths.home,"proposer"))) {
+    say(ctx,"CLI tasks keep their original destinations. Use mpas proposer tasks to reconcile pending work if a route or Coordination URL changed.");
+  }
   for (const file of files.slice(1)) say(ctx, `Updated ${file.path}`);
   for (const key of changed) say(ctx, `${LABELS[key]}: ${updated[key]}`);
   printRestart(ctx, paths, updated, changed.some((key) => key !== "verifierMode"));

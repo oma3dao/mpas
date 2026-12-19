@@ -1,8 +1,12 @@
 # MPAS HTTP Profile
 
-**Status:** Draft v0.3
+**Status:** Draft v0.4
+
+**Revision v0.4:** An enveloped `ActionRequest` must name exactly one Verifier chosen by the Proposer (§6.3). Direct Verifiers and Action Relays now reject requests with extra recipients that v0.3 allowed. Relays preserve the signed destination, and Coordination Services limit review to authorized candidates in the submitted requirements (§§8.4, 10.3). Authorized response copies remain supported (§8.9).
+
 **Revision v0.3:** A duplicate of an executing Action joins the dispatch in progress and receives its outcome, or `503 timeout` after the Verifier's bounded wait, rather than `pending` (§6.5.1; MPAS Core v0.3 §6.9.2 rule 3).
-**Companion to:** MPAS Core Specification  
+
+**Companion to:** [MPAS Core Specification v0.4](./mpas-specification.md)
 **Scope:** HTTP transport profile for MPAS Action Package submission, Action Relay delivery, Signer approval requests, Coordination Service workflows, polling, and receipt distribution.
 **Normative keywords:** The key words **MUST**, **MUST NOT**, **REQUIRED**, **SHOULD**, **SHOULD NOT**, **RECOMMENDED**, **MAY**, and **OPTIONAL** are to be interpreted as described in RFC 2119 and RFC 8174.
 
@@ -243,7 +247,7 @@ Each endpoint interface defines the required equality invariant and resulting sc
 
 - `verifier/action`: signature `keyid` **MUST** equal `DeliveryEnvelope.sender` and the enclosed `ActionEnvelope.proposer.did` when an Action Relay hosts the endpoint.
 - `relay/poll`: signature `keyid` **MUST** equal `RelayPollRequest.did`; the request **MUST** be scoped to that DID.
-- `relay/delivery`: signature `keyid` **MUST** equal `DeliveryEnvelope.sender`, `ActionResponse.verifier.did`, and the relayed Action's recorded configured Verifier DID.
+- `relay/delivery`: signature `keyid` **MUST** equal `DeliveryEnvelope.sender`, `ActionResponse.verifier.did`, and the relayed Action's recorded Proposer-selected Verifier DID.
 - `relay/session`: signature `keyid` **MUST** equal `RelaySessionRequest.did`.
 
 ##### 4.6.4.2 Coordination Service
@@ -567,7 +571,7 @@ An Action Relay creates an independent retrieval obligation for each authorized 
 
 A receiving endpoint **MUST** reject an envelope whose `expiresAt` is not in the future at submission, before creating any delivery obligation. Implementations **SHOULD** enforce a finite deployment-specific recipient-count limit to bound authorization work and delivery fan-out.
 
-Every recipient receives the complete envelope and therefore learns the complete `recipients` array. In multi-tenant deployments, administrator-added recipients are visible to the other recipients carried in that envelope.
+Every recipient receives the complete envelope and therefore learns the complete `recipients` array. The sender chooses the recipient list. A relay **MUST NOT** add, remove or substitute recipients. Payload-specific rules can narrow the list, as for `ActionRequest` (§6.3).
 
 The Delivery Envelope equivalence contribution is defined in §4.5.
 
@@ -635,8 +639,9 @@ metadata: `{ "toolSurface": { "alg": "sha-256", "value": "…" },
 The binding and hash objects are closed. Hash construction is defined in the
 Application Plugin Profile §6.3; this is the complete captured tool surface.
 
-Bridges MUST attach their generation-time binding on every initial and completed
-Action submission, including exact retries. It stays outside the Action Envelope
+Proposer bridges and CLI clients using the same captured tool surface MUST attach
+the corresponding binding on every initial and completed Action submission,
+including exact retries. It stays outside the Action Envelope
 and Action Package; it MUST NOT affect approval semantics, policy evaluation,
 credential selection, or application identity. Request authentication covers it
 as HTTP metadata, and normal idempotency comparison includes it.
@@ -671,9 +676,11 @@ The same endpoint and request type are used for:
 
 A completed A2 submission is not an idempotent retry or resubmission of A1. A1 and A2 have different Action IDs and Action Envelope hashes, and an Action Relay MUST create and correlate them as independent relay messages. MPAS defines no transport-level continuation link between them.
 
-For enveloped submission, the envelope `sender` and signed `keyid` equal the Action Envelope Proposer DID. A directly reachable Verifier selects its configured Verifier DID locally and requires that DID to occur in `DeliveryEnvelope.recipients`; it does not require itself to be the only recipient and is not responsible for forwarding to other recipients unless it also implements routing.
+For enveloped submission, the envelope `sender` and signed `keyid` equal the Action Envelope Proposer DID. A valid `DeliveryEnvelope<ActionRequest>` has exactly one entry in `recipients`, the Verifier DID selected by the Proposer. A receiving Action Relay or direct Verifier **MUST** reject any other cardinality before creating a delivery or processing the Action. This restriction applies only to Action requests. A Verifier response can have additional authorized recipients (§8.9). The HTTP signature covers the recipient list through the body digest. Addressing a Verifier confers no execution authority and adds no field to the Action Envelope or Approval.
 
-An Action Relay selects the designated Verifier DID from trusted deployment configuration, requires it among the authorized recipients, records it independently of the recipient list, stores the relayed Action and deliveries, and keeps the request pending until it receives the first qualifying Verifier-authored `ActionResponse` through §8.9. It **MUST NOT** create an approval workflow or synthesize an `ActionResponse` merely to acknowledge relay acceptance. An equivalent idempotent retry waits for or returns the stored Verifier response.
+A direct Verifier **MUST** check that the sole recipient equals the Verifier identity served at the endpoint. For a bare direct request the endpoint determines that identity. When accepting a request, an Action Relay **MUST** record the sole addressed DID with the relayed Action and deliver only to that DID. It **MUST NOT** select a Verifier from configuration, substitute a destination or infer one from the payload. This profile leaves open whether a relay can apply additional delivery restrictions to an otherwise valid Action request. A refused request creates no delivery.
+
+The relay stores the relayed Action and delivery together and keeps the request pending until it receives the first qualifying Verifier-authored `ActionResponse` through §8.9. It **MUST NOT** create an approval workflow or synthesize an `ActionResponse` merely to acknowledge relay acceptance. An equivalent idempotent retry waits for or returns the stored Verifier response.
 
 Before storing or exposing a relayed Action, the Action Relay **MUST** verify that the Execution Payload matches `actionEnvelope.executionPayloadHash` and that `approvalBundle.actionEnvelopeHash` matches the computed Action Envelope hash. A mismatch is `400 artifact_hash_mismatch` and creates no delivery.
 
@@ -838,7 +845,7 @@ The ActionResponse `result` values are a projection of the Core Action Lifecycle
 | `failed`                      | `resolved(failed)` ledger entry — terminal.                                                                                   |
 | `indeterminate`               | `resolved(indeterminate)` ledger entry — terminal. Callers MUST NOT auto-retry; reconciliation is out of band.               |
 
-**Duplicates of an executing Action:** When a Verifier receives a submission with the same `actionId` and envelope hash as an `executing` ledger entry, it MUST NOT transmit again. The submission is the same Action: it joins the dispatch in progress and receives the same `ActionResponse` when the dispatch resolves (MPAS Core v0.3 §6.9.2 rule 3). The Verifier bounds how long it holds a joined submission. If the dispatch has not resolved by then, it returns `503 timeout` with `retryable: true` and SHOULD include `Retry-After`; this is not an `ActionResponse`. A retry with the same request joins again or, once the dispatch has resolved, is rejected as a replay. A Verifier SHOULD make that bound cover its dispatch timeout, so a joined submission normally receives the outcome in one response, and a client's request timeout SHOULD exceed the bound. A Verifier MAY reject with `409 conflict` a joining submission that is not equivalent to the dispatched request (§4.5); a joiner then learns only an outcome it presented the same authorized request for. Losing a joined connection never causes a dispatch. A submission with the same `actionId` but a different envelope hash, or against a `resolved` entry, MUST be rejected.
+**Duplicates of an executing Action:** When a Verifier receives a submission with the same `actionId` and envelope hash as an `executing` ledger entry, it MUST NOT transmit again. The submission is the same Action: it joins the dispatch in progress and receives the same `ActionResponse` when the dispatch resolves (MPAS Core v0.4 §6.9.2 rule 3). The Verifier bounds how long it holds a joined submission. If the dispatch has not resolved by then, it returns `503 timeout` with `retryable: true` and SHOULD include `Retry-After`; this is not an `ActionResponse`. A retry with the same request joins again or, once the dispatch has resolved, is rejected as a replay. A Verifier SHOULD make that bound cover its dispatch timeout, so a joined submission normally receives the outcome in one response, and a client's request timeout SHOULD exceed the bound. A Verifier MAY reject with `409 conflict` a joining submission that is not equivalent to the dispatched request (§4.5); a joiner then learns only an outcome it presented the same authorized request for. Losing a joined connection never causes a dispatch. A submission with the same `actionId` but a different envelope hash, or against a `resolved` entry, MUST be rejected.
 
 Profile v0.2 required `pending` for this case. Clients SHOULD still accept `pending` from Verifiers that implement v0.2 or answer asynchronously, and re-check later with the same request.
 
@@ -1153,7 +1160,7 @@ Async completion may be handled through a Coordination Service poll, callback, w
 
 An Action Relay and a Coordination Service are independent optional services.
 
-An Action Relay routes a Proposer's enveloped Action request to a configured Verifier and returns that Verifier's response. A Coordination Service creates and tracks an approval workflow only after an explicit client request. Either service may be used without the other.
+An Action Relay routes a Proposer's enveloped Action request to its sole addressed Verifier and returns that Verifier's response. A Coordination Service creates and tracks an approval workflow only after an explicit client request. Either service may be used without the other.
 
 The services may be co-located, but co-location creates no protocol authority. A relay response **MUST NOT** automatically create a coordination workflow, and a ready coordination workflow **MUST NOT** automatically submit a completed Action Package to a Verifier. The Proposer or its bridge performs both explicit transitions.
 
@@ -1194,7 +1201,7 @@ Coordination Service endpoints:
 
 Implementations **MAY** expose unauthenticated relay and coordination health endpoints for deployment probes. These are not protocol endpoints.
 
-A separate receipt endpoint is not required in v0.3. A Verifier returns a receipt in `ActionResponse`; a client may report the result to its workflow service under deployment-specific behavior.
+A separate receipt endpoint is not required in v0.4. A Verifier returns a receipt in `ActionResponse`; a client may report the result to its workflow service under deployment-specific behavior.
 
 For migration, a Coordination Service **SHOULD** temporarily accept `POST /mpas/v1/coordination/action` as a deprecated alias of `POST /mpas/v1/coordination/workflow`. The alias accepts the same request, returns the same response, and enters the same DID-scoped idempotency domain; it does not create a second workflow or mutation namespace. New clients **MUST** use `/mpas/v1/coordination/workflow`.
 
@@ -1350,7 +1357,7 @@ Rules:
 - The Coordination Service **SHOULD** compute and store the Execution Payload hash and Action Package hash for audit/debugging, but those hashes are not substitutes for the normative Action Envelope binding.
 - Proposer-authored `authorizationRequirements` are coordination input, not Verifier authority. The enclosed `verifier.did` identifies the intended Verifier; it does not prove that Verifier authored or endorsed the object. Before exposing review material, the Coordination Service **MUST** apply its own administrative authorization to every candidate recipient. It **MUST NOT** bypass that authorization because it is co-located with an Action Relay or can read relay records.
 - `CoordinationActionRequest` has no separate top-level Verifier identity. The Coordination Service **MUST NOT** use the requirements' `verifier.did` for caller authorization, require contact with that Verifier, or infer that the Verifier approved the Proposer-authored requirements.
-- If `authorizationRequirements` are provided and the candidates are authorized, the Coordination Service **SHOULD** use them to determine which Signers receive Approval Requests.
+- The Coordination Service **MUST** use the Proposer's workflow requirements for review routing. An Approval Request **MUST** go only to an independently authorized candidate named in the `eligibleSigners` of a threshold, including thresholds inside requirement groups, or in `overrideSigners` (Core §5.8.5, §5.8.7). The service **MUST NOT** add or substitute Signers, change the requirements or select a Verifier. This workflow uses `CoordinationActionRequest`, with no `DeliveryEnvelope.recipients` field.
 - A forwarded `expectedReviewArtifact` is Proposer-supplied and non-authoritative. The Coordination Service **SHOULD** store it with the workflow and include it unchanged in the workflow's Approval Requests (§8.5). It does not fetch, validate, or vouch for the artifact.
 - The Coordination Service makes collected Approvals and completed Action Packages available to the Proposer through `/mpas/v1/coordination/poll`.
 - The Authorization Requirements do not freeze Verifier policy. The Proposer submits completed A2 to the logical Verifier, which evaluates A2 against its current policy under the existing Core rules.
@@ -1366,7 +1373,7 @@ The Coordination Service determines what to return based on the participant DID:
 - When authentication is enforced (§4.6), signature `keyid` and the required body `did` **MUST** be equal before processing; mismatch is `403`. The response is scoped to that agreed DID, without prescribing which equal representation is used internally.
 - When authentication is not enforced, the participant's DID is the body-supplied `did` field.
 
-- **Signers** receive `approvalRequests` — pending Approval Requests for actions where their DID is listed in `eligibleSigners` and the action is in `awaitingApprovals` state.
+- **Signers** receive `approvalRequests` — pending Approval Requests for actions where their DID is an authorized candidate under §8.4 and the action is in `awaitingApprovals` state.
 - **Proposers** receive `actionUpdates` — state and progress updates for actions they proposed, including completed Action Packages when state is `readyForSubmission`.
 
 A DID that is both a proposer on one action and an eligible signer on another receives both arrays populated in the same response.
@@ -1455,7 +1462,7 @@ Response:
 Rules:
 
 - On a signed request, the server **MUST** establish `keyid == did` before processing, reject mismatch with `403`, and scope all returned data to that agreed DID.
-- `approvalRequests` contains pending Approval Requests for actions where the DID is an **eligible signer** and the action is in `awaitingApprovals` state. An eligible signer is listed in the `eligibleSigners` of any threshold in the requirements, including thresholds inside requirement groups, or in `overrideSigners` (Core §5.8.5, §5.8.7). The Coordination Service's administrative authorization of each recipient still applies (§8.4). Cancelled actions are not included. An Approval Request carries the workflow's `expectedReviewArtifact` when it has one.
+- `approvalRequests` contains pending Approval Requests for actions where the DID is an authorized candidate under §8.4 and the action is in `awaitingApprovals` state. Cancelled actions are not included. An Approval Request carries the workflow's `expectedReviewArtifact` when it has one.
 - `actionUpdates` contains state and progress for actions where the DID is the proposer.
 - Every action update includes `expiresAt`, copied unchanged from `ActionEnvelope.expiresAt`. This is the Action's authoritative deadline, not the time at which the Coordination Service noticed or recorded expiration.
 - Each action update includes a `progress` object with `pending`: the eligible signers, including override Signers, that haven't responded. When the requirements consist of a single threshold, `progress` also includes `required` (the threshold) and `collected` (matching approvals so far). For composite requirements, the Coordination Service MAY omit `required` and `collected`, and MUST NOT report one branch's or one threshold's counts as overall progress; clients then show progress from the requirement tree and the workflow `state`. A per-group progress format is deferred. `progress` is not present for cancelled actions.
@@ -1657,7 +1664,7 @@ signature keyid == DeliveryEnvelope.sender
                 == relayed Action's recorded Verifier DID
 ```
 
-The configured Verifier DID is recorded independently when the canonical Action request is accepted. It must have occurred in that request's recipient array, but it need not have been the only recipient. The relay correlates the response by the exact Action identity and hashes; it does not compare commands or parameters. Only a response from the recorded designated Verifier completes the held Action request.
+The recorded Verifier DID is the sole recipient of the original Action request (§6.3). Additional recipients on the Verifier's response do not change that binding. The relay correlates the response by the exact Action identity and hashes. Only an authenticated response matching the recorded Verifier DID can complete the held Action request.
 
 The Action Relay **MUST** reject an additional response recipient unless that DID is authorized by relay administrative policy. Recipient authorization does not make a recipient a Signer or Verifier.
 
@@ -1776,11 +1783,11 @@ A Signer implementing this profile **MUST**:
 An Action Relay implementing this profile **MUST**:
 
 - authenticate callers under §4.6 when outside the trust boundary;
-- select and record the designated Verifier from trusted configuration;
+- record the sole Verifier addressed by the Proposer under §6.3 and preserve each sender's recipient list unchanged;
 - isolate delivery retrieval by authenticated recipient DID;
 - correlate a Verifier response by exact Action identity and hashes;
 - preserve the Verifier-authored `ActionResponse` unchanged;
-- treat recipient membership as delivery authorization only; and
+- grant no MPAS role or execution authority through delivery; and
 - never create or advance an approval workflow from relay state.
 
 ### 10.4 Coordination Service Requirements
@@ -1792,7 +1799,7 @@ A Coordination Service implementing this profile **MUST**:
 - compute and store `actionEnvelopeHash` for received Action Packages;
 - reject same-`actionId`, different-`actionEnvelopeHash` conflicts unless a supersession mechanism is explicitly defined;
 - expose polling for participants;
-- create a workflow only from an explicit workflow request;
+- create a workflow only from an explicit workflow request and preserve its intended Verifier and review candidates (§8.4);
 - apply its own administrative authorization before exposing review material, without relying on relay state;
 - return a completed Action Package to the Proposer rather than automatically submitting it to a Verifier;
 - treat Coordination Service state, comments, notifications, routing, and HTTP authentication as non-authoritative for MPAS approval;
@@ -1819,7 +1826,7 @@ Any component that holds or uses application credentials **MUST**:
 A conforming Verifier / Application endpoint **MUST** support:
 
 - `POST /mpas/v1/verifier/action`;
-- `DeliveryEnvelope<ActionRequest>` and bare `ActionRequest`;
+- `DeliveryEnvelope<ActionRequest>` addressed only to its own Verifier DID and bare `ActionRequest`;
 - `ActionResponse`;
 - `application/mpas+json`;
 - deterministic MPAS artifact verification;
@@ -1842,7 +1849,7 @@ A conforming Signer endpoint **MUST** support:
 A conforming Action Relay **MUST** support:
 
 - RFC 9421 authentication and identity binding under §4.6;
-- `POST /mpas/v1/verifier/action` with `DeliveryEnvelope<ActionRequest>`;
+- `POST /mpas/v1/verifier/action` with `DeliveryEnvelope<ActionRequest>` addressed to exactly one Proposer-selected Verifier (§6.3);
 - `POST /mpas/v1/relay/poll`;
 - `POST /mpas/v1/relay/delivery` for `DeliveryEnvelope<ActionResponse>`;
 - rejection of already-expired envelopes before delivery creation;
@@ -1864,6 +1871,7 @@ A conforming Coordination Service **MUST** support:
 - storage of unmodified Approvals;
 - first-decision-final handling for additional-approval decisions;
 - Action Package hash-binding and requirements validation before workflow creation;
+- review delivery limited to the authorized candidates in the submitted requirements (§8.4);
 - conflict detection for same `actionId` with different `actionEnvelopeHash`;
 - assembly of completed Action Packages for proposer retrieval via poll.
 
@@ -1941,7 +1949,7 @@ Proposer -> Verifier: ActionRequest or DeliveryEnvelope(ActionRequest)
 Verifier -> Proposer: ActionResponse
 ```
 
-The direct-to-Verifier topology remains a first-class MPAS topology. A Verifier accepts both request forms defined in §6. When the request is enveloped, the Verifier requires its configured DID among `recipients`, but it need not be the only recipient. Unless the Verifier also implements routing, the Proposer remains responsible for delivery to any other recipients.
+The direct-to-Verifier topology remains a first-class MPAS topology. A Verifier accepts both request forms defined in §6. For an enveloped request, `recipients` must contain only the DID of the intended Verifier served at that endpoint.
 
 If the Verifier returns `additionalApprovalsRequired` for A1, the Proposer retires A1, constructs A2 with a new Action ID and Action Envelope hash, authors A2-bound Authorization Requirements, and may continue through `/mpas/v1/coordination/workflow` as described in §8.4:
 
@@ -1953,13 +1961,13 @@ Coordination Service -> Proposer: CoordinationActionResponse(awaitingApprovals)
 ### 14.2 Action-Relayed Initial Submission
 
 ```text
-Proposer -> Action Relay: DeliveryEnvelope(ActionRequest, configured Verifier among recipients)
+Proposer -> Action Relay: DeliveryEnvelope(ActionRequest, recipients = [Verifier DID])
 Action Relay -> Verifier: RelayPollResponse(deliveries: [DeliveryEnvelope(ActionRequest)])
 Verifier -> Action Relay: DeliveryEnvelope(ActionResponse)
 Action Relay -> Proposer: unchanged Verifier-authored ActionResponse
 ```
 
-The Action Relay resolves the designated Verifier DID from trusted deployment configuration, requires it among the authorized envelope recipients, and records it independently. Other recipients do not become Verifiers or Signers merely by receiving the envelope. An `additionalApprovalsRequired` response ends this relay exchange; it does not create a workflow.
+The Action Relay records the sole Verifier DID addressed by the Proposer. Only that Verifier's authenticated response can complete this exchange. An `additionalApprovalsRequired` response ends this relay exchange; it does not create a workflow.
 
 If the client chooses approval coordination, it constructs A2 and next performs the same explicit workflow request shown in §14.1. That Coordination Service may be operated separately and applies its own authorization. A2 is a new relay submission later; it is not correlated to A1 by the relay.
 
@@ -1989,7 +1997,7 @@ Proposer -> logical Verifier: ActionRequest or DeliveryEnvelope(ActionRequest)
 logical Verifier -> Proposer: ActionResponse(executed + ExecutionReceipt)
 ```
 
-The Proposer or its bridge explicitly submits completed A2 to the same configured logical Verifier interface used for A1. This is A2's first Verifier submission. If that endpoint is an Action Relay, the internal exchange repeats §14.2 as an independent relay message with A2's Action ID, hash, Delivery Envelope, and idempotency key. The Coordination Service does not submit or deliver the package to the Verifier.
+The Proposer or its bridge explicitly submits completed A2 to the same logical endpoint and Verifier DID used for A1. This is A2's first Verifier submission. If that endpoint is an Action Relay, the internal exchange repeats §14.2 as an independent relay message with A2's Action ID, hash, Delivery Envelope, and idempotency key. The Coordination Service does not submit or deliver the package to the Verifier.
 
 ### 14.5 Direct-to-Verifier Variant
 

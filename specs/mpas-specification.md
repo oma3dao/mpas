@@ -3,7 +3,9 @@
 ## Overview and Architecture
 
 **Status:** Draft v0.4
-**Revision v0.4:** Adds the optional `reviewArtifact` member of the Canonical Approval Payload (Sections 5.5.5.1 and 5.5.7). Has the Verifier ignore and report an Approval that fails verification instead of rejecting the Action Package; a Proposer Approval that fails verification and a structurally invalid Approval Bundle still reject it (Sections 5.5.7, 5.6.4, and 6.2). Requires Authorization Requirements returned by a Verifier to describe the complete requirement, not only the unmet part (Section 5.8.1). Adds requirement groups, recursive evaluation semantics, and depth and size limits to Approval Requirements (Section 5.8.5 and Appendix A). Protocol objects keep `version: "1"`. A Verifier that predates v0.4 rejects an Approval payload containing `reviewArtifact`, and a reader that predates v0.4 rejects requirement groups.
+
+**Revision v0.4:** Adds the optional `reviewArtifact` member of the Canonical Approval Payload (Sections 5.5.5.1 and 5.5.7). Has the Verifier ignore and report an Approval that fails verification instead of rejecting the Action Package; a Proposer Approval that fails verification and a structurally invalid Approval Bundle still reject it (Sections 5.5.7, 5.6.4, and 6.2). Requires Authorization Requirements returned by a Verifier to describe the complete requirement, not only the unmet part (Section 5.8.1). Adds requirement groups, recursive evaluation semantics, and depth and size limits to Approval Requirements (Section 5.8.5 and Appendix A). The Proposer chooses the Verifier. An Action Relay delivers the request to that Verifier and returns its response (§6.8.4). Protocol objects keep `version: "1"`. A Verifier that predates v0.4 rejects an Approval payload containing `reviewArtifact`, and a reader that predates v0.4 rejects requirement groups.
+
 **Revision v0.3:** Clarifies Section 6.9.2 rule 3. A submission of an Action that is already executing joins that dispatch and receives its outcome, rather than a `pending` response.
 **Intended venue:** MSF Economy and Trust Working Group / OMA3
 **Scope:** Multi-party approval and execution of high-impact digital actions across Web2, Web3, AI agents, cloud infrastructure, local applications, and future digital environments
@@ -1377,7 +1379,7 @@ A Coordination Service manages approval workflow state and makes review work and
 
 #### 6.8.4 Action Relay
 
-An Action Relay routes an addressed Action request to a configured Verifier and returns the Verifier's response. It may provide polling and work notification for participants that cannot accept inbound connections. Relay delivery does not create a Coordination Service workflow, and a relay and Coordination Service need not share an operator, origin, process, or database.
+An Action Relay routes an addressed Action request to the Verifier chosen by the Proposer and returns the Verifier's response. It may provide polling and work notification for participants that cannot accept inbound connections. Relay delivery does not create a Coordination Service workflow, and a relay and Coordination Service need not share an operator, origin, process, or database.
 
 #### 6.8.5 Common Requirements Across Topologies
 

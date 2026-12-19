@@ -125,6 +125,13 @@ The one artifact where a wall-clock timestamp is correct — point-in-time captu
 }
 ```
 
+The [Proposer CLI installer](../install-script/spec.md#97-mpas-proposer-add)
+uses the same snapshot and `upstreamCommand` to reproduce the bridge's
+`upstreamBinding`. Preserve the argument vector, including explicit OCI
+digest pins, exactly. The executable occupies index zero. Only the remaining
+arguments participate in digest extraction. Never include credential values.
+No additional application artifact is required.
+
 ### 3.4 `classification.json`
 
 The impact heuristic's output — a **human advisory artifact** to consult while editing `plugin.json`, not a governance control. Per the Application Plugin profile, an operation is governed iff it appears in `plugin.json` `operations` (or is named in deployment policy); the optional per-operation `impact` is informational. A positive upstream MCP `annotations.destructiveHint` elevates an operation to critical; otherwise the generator falls back to its name-regex classification (delete/remove/destroy → critical, merge/deploy/transfer → high, else medium). MCP annotations are untrusted hints, so `destructiveHint: false` never downgrades the name heuristic and generated entries still require review. Classification plays no role in deciding which operations the regenerated plugin contains (Section 5).

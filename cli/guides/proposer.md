@@ -1,12 +1,17 @@
 # Proposer setup guide
 
-A Proposer is the participant who submits governed actions through the MPAS
-bridge. This account holds a signing key and a bridge config. It never holds
-upstream application credentials — those stay in the Credential Adapter.
+A Proposer submits signed Actions through the CLI or an MCP bridge. This
+account holds its own signing key. The Credential Adapter holds upstream
+credentials. Share the Proposer DID with the adapter operator during setup.
 
-This guide covers everything a proposer account needs: generating a signing
-key, sending the DID to the adapter operator, configuring the bridge, and
-connecting to an agent harness.
+## Shell agents
+
+For direct CLI access, use the [shell setup and task workflow](../README.md#shell-access-to-upstream-mcp-tools).
+After account initialization, install the trusted application and the
+single-file skill with `mpas proposer add "$SOURCE_URL" --skills-dir "$AGENT_SKILLS"`.
+Use `mpas proposer help` for discovery and recovery commands. The CLI and
+MCP bridge can share an application name and key. Each has a separate task
+store. The remaining sections describe the bridge setup.
 
 For the full single-machine demo walkthrough, see the
 [macOS demo setup guide](setup-macos.md).

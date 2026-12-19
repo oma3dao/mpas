@@ -54,7 +54,7 @@ it("executes an authenticated mixed-suite workflow and verifies a P-256 receipt"
     expect(await loadDeploymentConfigs(configDir, { trustContext: null, confirmPluginUse: async () => true })).toMatchObject({ ok: false, error: { code: "CONFIG_SCHEMA_INVALID" } });
 
     adapter = createAdapterApiServer({ configsByApplicationDid: loaded.configsByApplicationDid, credentialProvider: new FileCredentialProvider(creds), adapterDid: issuer.did, adapterSigner: issuer });
-    coordination = createCoordinationApiServer({ auth: { enforcement: true, audiences: [audience] } });
+    coordination = createCoordinationApiServer({ authorizedReviewerDids: [maintainerA.did, maintainerB.did], auth: { enforcement: true, audiences: [audience] } });
     const builder = new ActionPackageBuilder({ applicationDid: config.target.applicationDid, executionProfile: config.policy.executionProfile, signer: proposer });
     const action = await builder.buildFromToolCall("merge_pull_request_mirror", { owner: "example-org", repo: "mpas-demo-repository", pullNumber: 42, baseRef: "main", expectedHeadSha: "abc123", mergeMethod: "squash" });
     const initial = await signed(adapter, "/mpas/v1/action", { version: "1", type: "ActionRequest", actionPackage: action }, proposer);

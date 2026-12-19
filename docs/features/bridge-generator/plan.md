@@ -149,14 +149,14 @@ A drop-in replacement MCP server that exposes the same or compatible tools as th
 The bridge flow:
 
 1. Agent calls a tool on the bridge.
-2. Bridge constructs an Action Package (using `@oma3/mpas`) and sends it to the Credential Adapter (localhost).
+2. Bridge constructs A1 using `@oma3/mpas` and sends it to its configured Verifier directly or through a relay.
 3. Credential Adapter evaluates policy:
    - If auto-approved: dispatches to the upstream server and returns the result.
    - If approvals needed: returns to the bridge that additional approvals are required.
-4. Bridge submits the pending action to the Coordination Service (localhost).
-5. Coordination Service solicits approvals from configured approvers.
-6. Once sufficient approvals are collected, Coordination Service returns them to the bridge.
-7. Bridge constructs a new Action Package with the approvals and resubmits to the Credential Adapter.
+4. Bridge creates replacement A2 with fresh Approvals and explicitly submits the A2 workflow and its hash-bound requirements to Coordination.
+5. Coordination offers review only to authorized eligible Signers in those requirements.
+6. Once sufficient approvals are collected, Coordination returns the completed package to the bridge.
+7. Bridge submits completed A2 to the same Verifier for the first time.
 8. Credential Adapter verifies the approvals meet policy, then dispatches to the upstream server.
 9. Bridge returns the result to the agent.
 
@@ -247,6 +247,9 @@ applications/<name>/build-artifacts/
 
 The snapshot captures what the upstream exposes at a point in time, enabling detection of upstream changes when the MCP server is updated.
 
+For the [Proposer CLI](../proposer-cli-mcp/plan.md), test that the snapshot
+and metadata reproduce the generated bridge's surface and optional image pin.
+
 ---
 
 ### 9. Registry Entry Generation
@@ -325,11 +328,10 @@ local SDK. When changing the dependency or plugin format, run
 `npm run test:generated` in the built generator. The SDK release check also
 accepts a tarball so maintainers can test the next release before publication.
 
-On 2026-12-18, the clean installation check passed with published
-`@oma3/mpas@0.1.0-alpha.16` and separately with the locally packed SDK.
-Both bridges loaded the generated version 2 plugin and listed the three
-fixture tools. The version 1 control from upstream main also loaded with
-published alpha.16. All 88 generator tests passed on Node 22.23.2.
+On 2026-12-18, all 88 generator tests passed on Node 22.23.2. A fresh
+generated bridge installed the published `@oma3/mpas@0.1.0-alpha.17`
+pin, loaded the generated version 2 plugin and listed all three fixture
+tools. Existing bridges retain their own dependency pins until updated.
 
 Generated bridges depend on `@oma3/mpas` for all MPAS protocol operations. The SDK provides:
 

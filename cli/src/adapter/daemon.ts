@@ -1,3 +1,5 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+import type { HttpAuthOptions } from "../core/http-auth.js";
 import { guardNotificationSocket } from "./notification-socket.js";
 import { trustContextFromEnvironment } from "./trust-environment.js";
 import { readFile } from "node:fs/promises";
@@ -44,6 +46,7 @@ import { defaultAdapterKeyPath, loadAdapterKey, type AdapterKeyFile } from "./ad
 export { defaultAdapterKeyPath, loadAdapterKey, type AdapterKeyFile };
 
 export interface DaemonOptions {
+  auth?: HttpAuthOptions;
   configDir?: string;
   credentialDir?: string;
   adapterKeyPath?: string;
@@ -142,7 +145,10 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartedD
       console.info(JSON.stringify({ level: "info", event: "tool_surface_diagnostic", applicationDid: did, ...report }));
     }
   }
+  const relayDispatch = new AsyncLocalStorage<boolean>();
   const app = createAdapterApiServer({
+    auth: options.auth,
+    isRelayDelivery: () => relayDispatch.getStore() === true,
     configsByApplicationDid: loaded.configsByApplicationDid,
     credentialProvider,
     toolSurfaceDrift,
@@ -196,12 +202,12 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartedD
           return response;
         }
 
-        const response = await app.inject({
+        const response = await relayDispatch.run(true, async () => await app.inject({
           method: "POST",
           url: "/mpas/v1/verifier/action",
           headers: { "content-type": "application/mpas+json" },
           payload: JSON.stringify(envelope),
-        });
+        }));
         if (response.statusCode < 200 || response.statusCode >= 300) {
           if (
             response.statusCode === 408 ||

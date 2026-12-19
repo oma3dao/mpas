@@ -6,7 +6,9 @@ Invalid maintainer Approvals are ignored and reported instead of rejecting the w
 
 Approvals may sign `reviewArtifact`. The adapter compares it with its verified loaded plugin artifact and supplies the unsigned `expectedReviewArtifact` hint. Generic approvals remain supported. Complete authorization requirements preserve nested choices and already-satisfied branches, with limits of four array levels and 32 thresholds. The fresh-Action-ID lifecycle is unchanged.
 
-The CLI and newly generated bridges use published SDK alpha.16, which accepts version 1 and version 2 plugins. Upgrade verifiers before signers emit `reviewArtifact`, and upgrade all requirement readers before deploying nested policies. The separate coordination server and maintainer applications are not included in this implementation.
+The CLI and newly generated bridges use published SDK alpha.17. Both plugin versions accept an empty `operations` object. A pending Action can transition to approval collection under the same task. A replay rejection after a lost response reports `RESULT_UNAVAILABLE` because the original execution outcome is uncertain.
+
+Upgrade verifiers before signers emit `reviewArtifact`, and upgrade all requirement readers before deploying nested policies. The separate coordination server and maintainer applications are not included in this implementation.
 
 Adapter startup records the accepted governed set in `accepted-plugins/` alongside its dispatch journal, outside the configuration directory. Status, validation, and dry-run commands do not update it. A failed history write produces a warning; it does not prevent startup. The acceptance prompt shows additions/removals, with the full governed set under D.
 
@@ -94,6 +96,70 @@ There is no automatic migration or merging of account directories; explicit
 path overrides let you preserve existing state in place.
 
 ### Proposer
+
+#### Shell access to upstream MCP tools
+
+Use a build that includes `mpas proposer help`. Choose a trusted application
+folder and the parent directory your agent scans for skills. An immutable
+release URL is preferable. A matching surface hash checks consistency, while
+publisher trust remains an operator decision.
+
+```sh
+mpas init proposer --coordination "$COORDINATION_URL" --action "$ACTION_URL" --verifier-did "$VERIFIER_DID"
+mpas proposer add "$SOURCE_URL" --skills-dir "$AGENT_SKILLS"
+mpas proposer apps
+mpas proposer help "$APP_DID"
+mpas proposer help "$APP_DID" "$TOOL"
+mpas proposer call "$APP_DID" "$TOOL" --verifier-did "$VERIFIER_DID" --json - < arguments.json
+mpas proposer tasks
+mpas proposer status "$TASK_ID"
+```
+
+Use the exact application DID, native tool name and destination shown by
+discovery. With multiple destinations, ask the user which Verifier to use.
+The Credential Adapter handles authorization, credentials and upstream MCP
+execution. The CLI runs without an MCP harness or a Proposer server.
+
+Use the input schema in `help` to prepare the tool arguments. The CLI
+accepts one JSON object and forwards it unchanged, just like the generated
+MCP bridge. Omitting `--json` supplies `{}`. The CLI does not validate
+arguments against the captured schema or fill in defaults. The Verifier
+and upstream tool apply their own checks.
+
+Every accepted call creates a new task. Keep its ID, respect `pollIntervalMs` and run
+`status` to advance it. After lost output, find the task with `tasks`. If the
+match is uncertain, stop. A completed task can contain a tool error or an
+unknown outcome. Inspect `result` and `isError` before reporting success.
+
+For an application-specific destination list, add `--routes <file>` to the
+first installation. The file is a nonempty JSON array of objects containing
+only `url` and `verifierDid`, with one entry per Verifier. Use HTTPS outside
+loopback. Use `--replace-config` to install new settings, omitting `--routes`
+to return to the account default. Existing tasks retain their original route.
+
+Repeat the same source and name with `--skills-dir` alone to refresh the
+single active `mpas-proposer-cli/SKILL.md` offline. Replacements save the
+previous bytes as `SKILL-old.md`, then `SKILL-old-2.md` and so on.
+The selected directory may resolve through symlinks. The installer reports
+the physical path and refuses links inside it at the managed skill folder,
+active file and backup names. Append `--home <dir>` to each command when
+using an alternate account.
+
+Workers sharing a key can discover tools, list tasks and advance independent
+tasks concurrently. A second observer of a busy task gets its saved state.
+Wait for active workers to finish before installing, changing settings or
+rotating keys. On `MPAS_HOME_BUSY`, retry a refused call only if it reports
+`No task was created`. For lost output, reconcile using `tasks` first.
+
+If `apps` reports a damaged installation on stderr, its JSON still lists
+healthy applications. Use `mpas config validate <name>` to check one, or
+omit the name to check all. To restore damaged files, rerun `mpas proposer
+add` with the original URL and name, `--skills-dir`, `--replace-config` and
+the intended `--routes` file if applicable. Omitting routes selects the
+account default. If the install record itself cannot establish identity,
+restore it from a trusted backup before replacing files.
+
+#### MCP harness registration
 
 ```sh
 mpas init proposer --coordination <url> --action <url>
@@ -569,7 +635,7 @@ Useful commands:
 ```sh
 mpas adapter start
 mpas coordination start --port 7545 \
-  --designated-verifier-did did:jwk:...verifier... \
+  --enable-relay \
   --notification-origin http://127.0.0.1:7545
 mpas daemon start # combined Adapter + local Coordination Service
 npm run test:e2e:mcp-bridge
@@ -595,7 +661,15 @@ Coordination Service endpoints:
 - `POST /mpas/v1/coordination/delivery` — compatibility alias for `/relay/delivery`
 - `POST /mpas/v1/coordination/session` and `GET /mpas/v1/coordination/ws` — notification-only WebSocket
 
-Repeat `--authorized-recipient-did` to permit informational relay recipients in addition to the configured Verifier. Relay and coordination WebSockets contain no work payload and wake only their corresponding signed poll. A relayed `additionalApprovalsRequired` response does not create a workflow; the proposer bridge explicitly calls `/coordination/workflow`. A `readyForSubmission` update likewise does not route the completed package; the bridge explicitly submits it to the Action endpoint.
+The relay is disabled until the operator supplies `--enable-relay`. Each
+signed Action names exactly one Verifier. Use `--auth-enforcement` and
+`--auth-audience <origin>` on the receiving adapter and Coordination Service
+for authenticated deployments. Keep unenforced demo services isolated.
+Repeat `--authorized-reviewer-did <did>` to authorize the named threshold
+and override candidates at the enforcing Coordination Service. It refuses
+registration if any candidate lacks authorization. Repeat
+`--authorized-recipient-did <did>` independently to allow extra response
+copies in addition to the Proposer.  Relay and coordination WebSockets contain no work payload and wake only their corresponding signed poll. A relayed `additionalApprovalsRequired` response does not create a workflow; the proposer bridge explicitly calls `/coordination/workflow`. A `readyForSubmission` update likewise does not route the completed package; the bridge explicitly submits it to the Action endpoint.
 
 ### Run the Credential Adapter as a hosted Verifier
 
@@ -631,7 +705,7 @@ See [tests/README.md](tests/README.md) for the full test guide, including focuse
 
 ## Building and selecting signature suites
 
-The demo installs the published `@oma3/mpas@0.1.0-alpha.16` package from the npm
+The demo installs the published `@oma3/mpas@0.1.0-alpha.17` package from the npm
 registry. Do not point it at a local `file:` SDK path or `node_modules` symlink
 when validating a release:
 

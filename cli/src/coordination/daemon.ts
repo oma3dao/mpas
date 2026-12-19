@@ -8,7 +8,8 @@ export interface CoordinationDaemonOptions {
   port?: number;
   tracePath?: string;
   auth?: CoordinationAuthOptions;
-  designatedVerifierDid?: Did;
+  relayEnabled?: boolean;
+  authorizedReviewerDids?: readonly Did[];
   authorizedRecipientDids?: readonly Did[];
   notificationOrigin?: string;
   /** Pre-configured store (for testing with a deterministic clock). */
@@ -27,7 +28,8 @@ export async function startCoordinationDaemon(options: CoordinationDaemonOptions
     store: options.store,
     traceLogger,
     auth: options.auth,
-    designatedVerifierDid: options.designatedVerifierDid,
+    relayEnabled: options.relayEnabled,
+    authorizedReviewerDids: options.authorizedReviewerDids,
     authorizedRecipientDids: options.authorizedRecipientDids,
     notificationOrigin: options.notificationOrigin,
   });
